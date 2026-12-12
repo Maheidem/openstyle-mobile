@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,8 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
@@ -53,6 +57,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -61,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,8 +75,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
@@ -81,6 +89,7 @@ import androidx.compose.ui.unit.sp
 import com.openstyle.mobile.AppContainer
 import com.openstyle.mobile.asr.WordTimestamp
 import com.openstyle.mobile.audio.AudioPlayerController
+import com.openstyle.mobile.audio.PlaybackState
 import com.openstyle.mobile.data.db.TranscriptSegmentEntity
 import com.openstyle.mobile.data.db.TranscriptionEntity
 import com.openstyle.mobile.data.db.TranscriptionSource
@@ -96,12 +105,12 @@ import com.openstyle.mobile.ui.components.EditorialCard
 import com.openstyle.mobile.ui.components.EditorialProgressBar
 import com.openstyle.mobile.ui.components.MonoEyebrow
 import com.openstyle.mobile.ui.components.NeutralBadge
-import com.openstyle.mobile.ui.components.OliveBadge
+import com.openstyle.mobile.ui.components.PassiveBadge
 import com.openstyle.mobile.ui.components.formatDurationMs
-import com.openstyle.mobile.ui.theme.DmSansFamily
-import com.openstyle.mobile.ui.theme.InstrumentSerifFamily
 import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
+import com.openstyle.mobile.ui.theme.SpaceGroteskFamily
+import com.openstyle.mobile.ui.theme.UrbanistFamily
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -116,6 +125,9 @@ fun TranscriptDetailScreen(
     initialSeekMs: Long = -1L,
     initialEntity: TranscriptionEntity? = null,
     initialSegments: List<TranscriptSegmentEntity> = emptyList(),
+    initialAutoFollowEnabled: Boolean = true,
+    initialFirstVisibleItemIndex: Int = 0,
+    previewPlaybackState: PlaybackState? = null,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -131,44 +143,57 @@ fun TranscriptDetailScreen(
     }.collectAsState(initial = initialSegments)
     val installStates by container.modelDownloader.states.collectAsState()
 
-    val player = remember(initialEntity?.audioPath, initialSeekMs) {
+    val player = remember(initialEntity?.audioPath, initialSeekMs, previewPlaybackState) {
         AudioPlayerController(scope).apply {
-            val path = initialEntity?.audioPath
-            if (!path.isNullOrBlank() &&
-                initialEntity.status != TranscriptionStatus.RECORDING &&
-                initialEntity.status != TranscriptionStatus.DECODING
-            ) {
-                prepare(path)
-                if (initialSeekMs >= 0L) {
-                    seekTo(initialSeekMs)
+            if (previewPlaybackState == null) {
+                val path = initialEntity?.audioPath
+                if (!path.isNullOrBlank() &&
+                    initialEntity.status != TranscriptionStatus.RECORDING &&
+                    initialEntity.status != TranscriptionStatus.DECODING
+                ) {
+                    prepare(path)
+                    if (initialSeekMs >= 0L) {
+                        seekTo(initialSeekMs)
+                    }
                 }
             }
         }
     }
-    val playback by player.state.collectAsState()
+    val livePlayback by player.state.collectAsState()
+    val playback = previewPlaybackState ?: livePlayback
 
     DisposableEffect(Unit) {
         onDispose { player.release() }
     }
 
-    LaunchedEffect(entity?.audioPath, entity?.status) {
+    LaunchedEffect(entity?.audioPath, entity?.status, previewPlaybackState) {
+        if (previewPlaybackState != null) return@LaunchedEffect
         val path = entity?.audioPath
         if (!path.isNullOrBlank() && entity?.status != TranscriptionStatus.RECORDING && entity?.status != TranscriptionStatus.DECODING) {
             player.prepare(path)
         }
     }
 
-    LaunchedEffect(playback.isReady, initialSeekMs) {
-        if (playback.isReady && initialSeekMs >= 0L) {
+    LaunchedEffect(playback.isReady, initialSeekMs, previewPlaybackState) {
+        if (previewPlaybackState == null && playback.isReady && initialSeekMs >= 0L) {
             player.seekTo(initialSeekMs)
         }
     }
 
     var wordSyncMode by remember { mutableStateOf(true) }
+    var autoFollowEnabled by remember { mutableStateOf(initialAutoFollowEnabled) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameDraft by remember { mutableStateOf("") }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showRetranscribeSheet by remember { mutableStateOf(false) }
+
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialFirstVisibleItemIndex)
+    val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(isUserDragging) {
+        if (isUserDragging) {
+            autoFollowEnabled = false
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/markdown"),
@@ -201,6 +226,15 @@ fun TranscriptDetailScreen(
         decodedSegments.any { it.second.isNotEmpty() }
     }
 
+    val activeSegmentIndex = remember(decodedSegments, playback.positionMs, playback.isReady) {
+        if (!playback.isReady || decodedSegments.isEmpty()) {
+            -1
+        } else {
+            val pos = playback.positionMs
+            decodedSegments.indexOfFirst { (seg, _) -> pos >= seg.startMs && pos <= seg.endMs + 250L }
+        }
+    }
+
     Scaffold(
         containerColor = colors.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -217,8 +251,8 @@ fun TranscriptDetailScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         EditorialButton(
                             text = "Copiar",
@@ -227,7 +261,7 @@ fun TranscriptDetailScreen(
                                 cm.setPrimaryClip(ClipData.newPlainText(current.title, current.fullText))
                                 scope.launch { snackbarHostState.showSnackbar("Texto copiado.") }
                             },
-                            style = EditorialButtonStyle.INK,
+                            style = EditorialButtonStyle.PRIMARY,
                             enabled = current.fullText.isNotBlank(),
                             modifier = Modifier.weight(1f),
                             leadingIcon = {
@@ -270,329 +304,348 @@ fun TranscriptDetailScreen(
         }
 
         val isInProgress = TranscriptionStatus.isInProgress(current.status)
+        val hasErrorCard = current.status == TranscriptionStatus.FAILED || current.status == TranscriptionStatus.INTERRUPTED
         val audioExists = !current.audioPath.isNullOrBlank() && File(current.audioPath).exists()
+        val showStickyPlayer = (audioExists && playback.isReady) || previewPlaybackState?.isReady == true
 
-        LazyColumn(
+        // Exact LazyColumn item offset before the first decoded segment row:
+        // title_meta (1) + progress_card (0|1) + error_card (0|1) + transcript_eyebrow (1)
+        val firstSegmentLazyIndex = 1 + (if (isInProgress) 1 else 0) + (if (hasErrorCard) 1 else 0) + 1
+        val density = LocalDensity.current
+        val contextOffsetPx = remember(density) { with(density) { 44.dp.roundToPx() } }
+
+        val isActiveSegmentVisible by remember(activeSegmentIndex, firstSegmentLazyIndex) {
+            derivedStateOf {
+                if (activeSegmentIndex < 0) return@derivedStateOf true
+                val targetIdx = firstSegmentLazyIndex + activeSegmentIndex
+                listState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
+            }
+        }
+
+        LaunchedEffect(activeSegmentIndex, autoFollowEnabled, playback.isPlaying, wordSyncMode) {
+            if (!autoFollowEnabled || !playback.isPlaying || activeSegmentIndex < 0 || !wordSyncMode || !hasWordTimestamps) {
+                return@LaunchedEffect
+            }
+            val targetIdx = firstSegmentLazyIndex + activeSegmentIndex
+            val layoutInfo = listState.layoutInfo
+            val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
+            val viewportHeight = layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset
+            val comfortablyVisible = visible != null &&
+                visible.offset >= layoutInfo.viewportStartOffset &&
+                (visible.offset + minOf(visible.size, viewportHeight / 2)) <= (layoutInfo.viewportEndOffset - contextOffsetPx)
+            if (!comfortablyVisible) {
+                listState.animateScrollToItem(index = targetIdx, scrollOffset = -contextOffsetPx)
+            }
+        }
+
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item(key = "top_bar") {
+            // 1. Fixed Top Navigation Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.background)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onBack)
+                        .padding(vertical = 6.dp, horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onBack)
-                            .padding(vertical = 6.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Voltar",
+                        tint = colors.foreground,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    MonoEyebrow("BIBLIOTECA", color = colors.foreground)
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    IconButton(
+                        onClick = {
+                            renameDraft = current.title
+                            showRenameDialog = true
+                        },
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Voltar",
-                            tint = colors.foreground,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        MonoEyebrow("BIBLIOTECA", color = colors.foreground)
+                        Icon(Icons.Outlined.Edit, contentDescription = "Renomear", tint = colors.foreground, modifier = Modifier.size(19.dp))
                     }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        IconButton(
-                            onClick = {
-                                renameDraft = current.title
-                                showRenameDialog = true
-                            },
-                        ) {
-                            Icon(Icons.Outlined.Edit, contentDescription = "Renomear", tint = colors.foreground, modifier = Modifier.size(19.dp))
+                    if (audioExists && !isInProgress) {
+                        IconButton(onClick = { showRetranscribeSheet = true }) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = "Retranscrever", tint = colors.foreground, modifier = Modifier.size(20.dp))
                         }
-                        if (audioExists && !isInProgress) {
-                            IconButton(onClick = { showRetranscribeSheet = true }) {
-                                Icon(Icons.Outlined.Refresh, contentDescription = "Retranscrever", tint = colors.primary, modifier = Modifier.size(20.dp))
-                            }
+                    }
+                    if (current.fullText.isNotBlank()) {
+                        IconButton(onClick = { exportLauncher.launch("${current.title.take(36)}.md") }) {
+                            Icon(Icons.Outlined.Download, contentDescription = "Exportar Markdown", tint = colors.foreground, modifier = Modifier.size(19.dp))
                         }
-                        if (current.fullText.isNotBlank()) {
-                            IconButton(onClick = { exportLauncher.launch("${current.title.take(36)}.md") }) {
-                                Icon(Icons.Outlined.Download, contentDescription = "Exportar Markdown", tint = colors.foreground, modifier = Modifier.size(19.dp))
-                            }
-                        }
-                        IconButton(onClick = { showDeleteDialog = true }) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Excluir", tint = colors.destructive, modifier = Modifier.size(20.dp))
-                        }
+                    }
+                    IconButton(onClick = { showDeleteDialog = true }) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Excluir", tint = colors.destructive, modifier = Modifier.size(20.dp))
                     }
                 }
             }
 
-            item(key = "title_meta") {
-                val sourceLabel = when (current.source) {
-                    TranscriptionSource.LIVE -> "GRAVAÇÃO AO VIVO"
-                    TranscriptionSource.SHARE -> "WHATSAPP · SHARE"
-                    else -> "ARQUIVO IMPORTADO"
-                }
-                val dateFmt = SimpleDateFormat("dd MMM yyyy · HH:mm", Locale("pt", "BR"))
-                MonoEyebrow("$sourceLabel · ${dateFmt.format(Date(current.createdAt))}")
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = current.title,
-                    fontFamily = InstrumentSerifFamily,
-                    fontSize = 34.sp,
-                    lineHeight = 36.sp,
-                    color = colors.foreground,
+            // 2. Sticky 10 ms Word-Sync Audio Player pinned above transcript scroll
+            if (showStickyPlayer) {
+                HorizontalDivider(thickness = 1.dp, color = colors.border)
+                StickyAudioPlayerBar(
+                    playback = playback,
+                    hasWordTimestamps = hasWordTimestamps,
+                    wordSyncMode = wordSyncMode,
+                    onToggleWordSync = { wordSyncMode = !wordSyncMode },
+                    onCycleSpeed = { player.cycleSpeed() },
+                    onTogglePlayPause = {
+                        if (!playback.isPlaying) {
+                            autoFollowEnabled = true
+                        }
+                        player.togglePlayPause()
+                    },
+                    onSeekTo = { ms -> player.seekTo(ms) },
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                HorizontalDivider(thickness = 1.dp, color = colors.border)
+            } else {
+                HorizontalDivider(thickness = 1.dp, color = colors.border)
+            }
+
+            // 3. Scrollable Transcript Viewport + Floating "Seguir áudio" Dark Capsule
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (current.modelLabel.isNotBlank()) {
-                        OliveBadge(text = current.modelLabel, showDot = true)
-                    }
-                    NeutralBadge(text = current.language.uppercase(Locale.US))
-                    NeutralBadge(text = if (current.cleanStyle) "CLEAN" else "VERBATIM")
-                    if (current.durationMs > 0L) {
-                        NeutralBadge(text = formatDurationMs(current.durationMs))
-                    }
-                    if (current.rtf != null && current.rtf > 0.0) {
-                        NeutralBadge(text = String.format(Locale.US, "%.2fx RTF", current.rtf))
-                    }
-                }
-            }
-
-            if (isInProgress) {
-                item(key = "progress_card") {
-                    EditorialCard(highlighted = true) {
-                        val frac = if (current.totalChunks > 0) {
-                            current.completedChunks.toFloat() / current.totalChunks.toFloat()
-                        } else {
-                            0.18f
+                    item(key = "title_meta") {
+                        val sourceLabel = when (current.source) {
+                            TranscriptionSource.LIVE -> "GRAVAÇÃO AO VIVO"
+                            TranscriptionSource.SHARE -> "WHATSAPP · SHARE"
+                            else -> "ARQUIVO IMPORTADO"
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            MonoEyebrow(
-                                text = when (current.status) {
-                                    TranscriptionStatus.DECODING -> "DECODIFICANDO ÁUDIO (MEDIACODEC)..."
-                                    TranscriptionStatus.TRANSCRIBING -> if (current.totalChunks > 0) {
-                                        "TRANSCREVENDO TRECHO ${current.completedChunks} / ${current.totalChunks}"
-                                    } else {
-                                        "INICIANDO COHERE 2.0..."
-                                    }
-                                    else -> "PREPARANDO..."
-                                },
-                                color = colors.primary,
-                            )
-                            Text(
-                                text = "${(frac * 100).toInt()}%",
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
-                                color = colors.primary,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        EditorialProgressBar(progress = frac)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        EditorialButton(
-                            text = "Cancelar transcrição",
-                            onClick = { TranscriptionService.cancelJob(context, current.id) },
-                            style = EditorialButtonStyle.DESTRUCTIVE_OUTLINE,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-            }
-
-            if (current.status == TranscriptionStatus.FAILED || current.status == TranscriptionStatus.INTERRUPTED) {
-                item(key = "error_card") {
-                    EditorialCard {
-                        MonoEyebrow(
-                            text = if (current.status == TranscriptionStatus.INTERRUPTED) "PROCESSO INTERROMPIDO" else "ERRO NA TRANSCRIÇÃO",
-                            color = colors.destructive,
-                        )
+                        val dateFmt = SimpleDateFormat("dd MMM yyyy · HH:mm", Locale("pt", "BR"))
+                        MonoEyebrow("$sourceLabel · ${dateFmt.format(Date(current.createdAt))}")
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = current.errorMessage ?: "Ocorreu um problema ao processar este áudio.",
-                            fontFamily = DmSansFamily,
-                            fontSize = 13.5.sp,
+                            text = current.title,
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 28.sp,
+                            lineHeight = 32.sp,
+                            letterSpacing = (-0.56).sp,
                             color = colors.foreground,
                         )
-                        if (audioExists) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            EditorialButton(
-                                text = "Retranscrever áudio salvo",
-                                onClick = { showRetranscribeSheet = true },
-                                style = EditorialButtonStyle.OLIVE,
-                            )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (current.modelLabel.isNotBlank()) {
+                                PassiveBadge(text = current.modelLabel, showDot = true)
+                            }
+                            NeutralBadge(text = current.language.uppercase(Locale.US))
+                            NeutralBadge(text = if (current.cleanStyle) "CLEAN" else "VERBATIM")
+                            if (current.durationMs > 0L) {
+                                NeutralBadge(text = formatDurationMs(current.durationMs))
+                            }
+                            if (current.rtf != null && current.rtf > 0.0) {
+                                NeutralBadge(text = String.format(Locale.US, "%.2fx RTF", current.rtf))
+                            }
                         }
                     }
-                }
-            }
 
-            if (audioExists && playback.isReady) {
-                item(key = "audio_player") {
-                    EditorialCard(padding = PaddingValues(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            MonoEyebrow("PLAYER SINCRONIZADO · 10 MS")
+                    if (isInProgress) {
+                        item(key = "progress_card") {
+                            EditorialCard(highlighted = true) {
+                                val frac = if (current.totalChunks > 0) {
+                                    current.completedChunks.toFloat() / current.totalChunks.toFloat()
+                                } else {
+                                    0.18f
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    MonoEyebrow(
+                                        text = when (current.status) {
+                                            TranscriptionStatus.DECODING -> "DECODIFICANDO ÁUDIO (MEDIACODEC)..."
+                                            TranscriptionStatus.TRANSCRIBING -> if (current.totalChunks > 0) {
+                                                "TRANSCREVENDO TRECHO ${current.completedChunks} / ${current.totalChunks}"
+                                            } else {
+                                                "INICIANDO COHERE 2.0..."
+                                            }
+                                            else -> "PREPARANDO..."
+                                        },
+                                        color = colors.accentPassiveInk,
+                                    )
+                                    Text(
+                                        text = "${(frac * 100).toInt()}%",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 11.sp,
+                                        color = colors.accentPassiveInk,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                EditorialProgressBar(progress = frac)
+                                Spacer(modifier = Modifier.height(12.dp))
+                                EditorialButton(
+                                    text = "Cancelar transcrição",
+                                    onClick = { TranscriptionService.cancelJob(context, current.id) },
+                                    style = EditorialButtonStyle.DESTRUCTIVE_OUTLINE,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+
+                    if (hasErrorCard) {
+                        item(key = "error_card") {
+                            EditorialCard {
+                                MonoEyebrow(
+                                    text = if (current.status == TranscriptionStatus.INTERRUPTED) "PROCESSO INTERROMPIDO" else "ERRO NA TRANSCRIÇÃO",
+                                    color = colors.destructive,
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = current.errorMessage ?: "Ocorreu um problema ao processar este áudio.",
+                                    fontFamily = UrbanistFamily,
+                                    fontSize = 13.5.sp,
+                                    color = colors.foreground,
+                                )
+                                if (audioExists) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    EditorialButton(
+                                        text = "Retranscrever áudio salvo",
+                                        onClick = { showRetranscribeSheet = true },
+                                        style = EditorialButtonStyle.PRIMARY,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (decodedSegments.isNotEmpty() && wordSyncMode && hasWordTimestamps) {
+                        item(key = "transcript_eyebrow") {
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (hasWordTimestamps) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (wordSyncMode) colors.accent else colors.secondary)
-                                            .clickable { wordSyncMode = !wordSyncMode }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                                    ) {
-                                        Text(
-                                            text = if (wordSyncMode) "TOCAR PALAVRA" else "SELEÇÃO LIVRE",
-                                            fontFamily = JetBrainsMonoFamily,
-                                            fontSize = 9.5.sp,
-                                            color = if (wordSyncMode) colors.accentForeground else colors.mutedForeground,
-                                            letterSpacing = 0.6.sp,
-                                        )
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(colors.secondary)
-                                        .clickable { player.cycleSpeed() }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                ) {
+                                MonoEyebrow("TRANSCRIÇÃO · ${decodedSegments.size} TRECHOS")
+                                MonoEyebrow("TOQUE NA PALAVRA", color = colors.accentPassiveInk)
+                            }
+                        }
+                        itemsIndexed(decodedSegments, key = { _, pair -> pair.first.id }) { index, (seg, words) ->
+                            val isActiveSegment = index == activeSegmentIndex
+                            val segActiveTime = playback.positionMs.takeIf { isActiveSegment && playback.isReady }
+                            WordSyncedTranscriptRow(
+                                segment = seg,
+                                words = words,
+                                activePositionMs = segActiveTime,
+                                isSegmentActive = isActiveSegment,
+                                onSeekToWord = { ms ->
+                                    autoFollowEnabled = true
+                                    player.seekTo(ms)
+                                },
+                            )
+                        }
+                    } else if (current.fullText.isNotBlank()) {
+                        item(key = "plain_transcript") {
+                            MonoEyebrow("TRANSCRIÇÃO (SELEÇÃO LIVRE)")
+                            Spacer(modifier = Modifier.height(8.dp))
+                            EditorialCard {
+                                SelectionContainer {
                                     Text(
-                                        text = String.format(Locale.US, "%.1fx", playback.speed),
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 10.sp,
+                                        text = current.fullText,
+                                        fontFamily = UrbanistFamily,
+                                        fontSize = 15.5.sp,
+                                        lineHeight = 25.sp,
                                         color = colors.foreground,
                                     )
                                 }
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.primary)
-                                    .clickable { player.togglePlayPause() },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = if (playback.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                                    contentDescription = if (playback.isPlaying) "Pausar" else "Reproduzir",
-                                    tint = colors.primaryForeground,
-                                    modifier = Modifier.size(22.dp),
+                    } else if (!isInProgress) {
+                        item(key = "empty_transcript") {
+                            DashedEmptyState {
+                                MonoEyebrow("SEM FALA DETECTADA")
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Nenhuma fala foi reconhecida neste áudio.",
+                                    fontFamily = UrbanistFamily,
+                                    fontSize = 14.sp,
+                                    color = colors.mutedForeground,
                                 )
-                            }
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Slider(
-                                    value = playback.positionMs.toFloat(),
-                                    onValueChange = { player.seekTo(it.toLong()) },
-                                    valueRange = 0f..(playback.durationMs.coerceAtLeast(1L).toFloat()),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = colors.primary,
-                                        activeTrackColor = colors.primary,
-                                        inactiveTrackColor = colors.muted,
-                                    ),
-                                    modifier = Modifier.height(26.dp),
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = formatDurationMs(playback.positionMs),
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 10.sp,
-                                        color = colors.primary,
-                                    )
-                                    Text(
-                                        text = formatDurationMs(playback.durationMs),
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 10.sp,
-                                        color = colors.mutedForeground,
-                                    )
-                                }
                             }
                         }
                     }
-                }
-            }
 
-            if (decodedSegments.isNotEmpty() && wordSyncMode && hasWordTimestamps) {
-                item(key = "transcript_eyebrow") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    item(key = "spacer_end") { Spacer(modifier = Modifier.height(52.dp)) }
+                }
+
+                // Floating Dark Capsule to resume auto-follow scroll
+                val showFollowPill = showStickyPlayer &&
+                    wordSyncMode &&
+                    hasWordTimestamps &&
+                    !autoFollowEnabled &&
+                    activeSegmentIndex >= 0 &&
+                    (playback.isPlaying || !isActiveSegmentVisible)
+
+                if (showFollowPill) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 14.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                autoFollowEnabled = true
+                                val targetIdx = firstSegmentLazyIndex + activeSegmentIndex
+                                scope.launch {
+                                    listState.animateScrollToItem(index = targetIdx, scrollOffset = -contextOffsetPx)
+                                }
+                            },
+                        shape = RoundedCornerShape(999.dp),
+                        color = colors.darkCapsuleBg,
+                        border = BorderStroke(1.dp, colors.border.copy(alpha = 0.28f)),
+                        shadowElevation = 4.dp,
                     ) {
-                        MonoEyebrow("TRANSCRIÇÃO")
-                        MonoEyebrow("TOQUE EM QUALQUER PALAVRA", color = colors.primary)
-                    }
-                }
-                items(decodedSegments, key = { it.first.id }) { (seg, words) ->
-                    val segActiveTime = playback.positionMs.takeIf {
-                        playback.isReady && it >= seg.startMs && it <= seg.endMs + 250L
-                    }
-                    WordSyncedSegmentCard(
-                        segment = seg,
-                        words = words,
-                        activePositionMs = segActiveTime,
-                        onSeekToWord = { ms -> player.seekTo(ms) },
-                    )
-                }
-            } else if (current.fullText.isNotBlank()) {
-                item(key = "plain_transcript") {
-                    MonoEyebrow("TRANSCRIÇÃO (SELEÇÃO LIVRE)")
-                    Spacer(modifier = Modifier.height(8.dp))
-                    EditorialCard {
-                        SelectionContainer {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MyLocation,
+                                contentDescription = null,
+                                tint = colors.darkCapsuleInk,
+                                modifier = Modifier.size(15.dp),
+                            )
                             Text(
-                                text = current.fullText,
-                                fontFamily = DmSansFamily,
-                                fontSize = 16.sp,
-                                lineHeight = 26.sp,
-                                color = colors.foreground,
+                                text = "Seguir áudio",
+                                fontFamily = UrbanistFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = colors.darkCapsuleInk,
                             )
                         }
                     }
                 }
-            } else if (!isInProgress) {
-                item(key = "empty_transcript") {
-                    DashedEmptyState {
-                        MonoEyebrow("SEM FALA DETECTADA")
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Nenhuma fala foi reconhecida neste áudio.",
-                            fontFamily = DmSansFamily,
-                            fontSize = 14.sp,
-                            color = colors.mutedForeground,
-                        )
-                    }
-                }
             }
-
-            item(key = "spacer_end") { Spacer(modifier = Modifier.height(12.dp)) }
         }
     }
 
@@ -601,7 +654,13 @@ fun TranscriptDetailScreen(
             onDismissRequest = { showRenameDialog = false },
             containerColor = colors.card,
             title = {
-                Text("Renomear transcrição", fontFamily = InstrumentSerifFamily, fontSize = 24.sp, color = colors.foreground)
+                Text(
+                    "Renomear transcrição",
+                    fontFamily = SpaceGroteskFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 20.sp,
+                    color = colors.foreground,
+                )
             },
             text = {
                 OutlinedTextField(
@@ -620,12 +679,12 @@ fun TranscriptDetailScreen(
                         showRenameDialog = false
                     },
                 ) {
-                    Text("Salvar", color = colors.primary, fontFamily = DmSansFamily, fontWeight = FontWeight.SemiBold)
+                    Text("Salvar", color = colors.accentPassiveInk, fontFamily = UrbanistFamily, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showRenameDialog = false }) {
-                    Text("Cancelar", color = colors.mutedForeground, fontFamily = DmSansFamily)
+                    Text("Cancelar", color = colors.mutedForeground, fontFamily = UrbanistFamily)
                 }
             },
         )
@@ -636,12 +695,18 @@ fun TranscriptDetailScreen(
             onDismissRequest = { showDeleteDialog = false },
             containerColor = colors.card,
             title = {
-                Text("Excluir transcrição?", fontFamily = InstrumentSerifFamily, fontSize = 24.sp, color = colors.foreground)
+                Text(
+                    "Excluir transcrição?",
+                    fontFamily = SpaceGroteskFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 20.sp,
+                    color = colors.foreground,
+                )
             },
             text = {
                 Text(
                     "O texto e o arquivo de áudio local serão removidos permanentemente do aparelho.",
-                    fontFamily = DmSansFamily,
+                    fontFamily = UrbanistFamily,
                     fontSize = 14.sp,
                     color = colors.mutedForeground,
                 )
@@ -657,12 +722,12 @@ fun TranscriptDetailScreen(
                         }
                     },
                 ) {
-                    Text("Excluir", color = colors.destructive, fontFamily = DmSansFamily, fontWeight = FontWeight.SemiBold)
+                    Text("Excluir", color = colors.destructive, fontFamily = UrbanistFamily, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("Cancelar", color = colors.mutedForeground, fontFamily = DmSansFamily)
+                    Text("Cancelar", color = colors.mutedForeground, fontFamily = UrbanistFamily)
                 }
             },
         )
@@ -694,11 +759,12 @@ fun TranscriptDetailScreen(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                MonoEyebrow("RETRANSCREVER ÁUDIO SALVO", color = colors.primary)
+                MonoEyebrow("RETRANSCREVER ÁUDIO SALVO", color = colors.accentPassiveInk)
                 Text(
                     text = "Escolha o modelo e o idioma",
-                    fontFamily = InstrumentSerifFamily,
-                    fontSize = 28.sp,
+                    fontFamily = SpaceGroteskFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 24.sp,
                     color = colors.foreground,
                 )
 
@@ -709,9 +775,9 @@ fun TranscriptDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) colors.primary.copy(alpha = 0.08f) else colors.background)
+                            .background(if (selected) colors.accentPassiveBg else colors.background)
                             .border(
-                                BorderStroke(1.dp, if (selected) colors.primary else colors.border),
+                                BorderStroke(1.dp, if (selected) colors.accentPassiveBorder else colors.border),
                                 RoundedCornerShape(10.dp),
                             )
                             .clickable { pickedModelId = spec.id }
@@ -720,10 +786,10 @@ fun TranscriptDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column {
-                            Text(spec.title, fontFamily = DmSansFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.foreground)
+                            Text(spec.title, fontFamily = UrbanistFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.foreground)
                             Text(spec.subtitle, fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = colors.mutedForeground)
                         }
-                        if (selected) OliveBadge("ATIVO")
+                        if (selected) PassiveBadge("ATIVO")
                     }
                 }
 
@@ -736,17 +802,22 @@ fun TranscriptDetailScreen(
                         val selected = lang.code == pickedLang
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) colors.accent else colors.background)
-                                .border(1.dp, if (selected) colors.primary else colors.border, RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selected) colors.accentPassiveBg else colors.background)
+                                .border(
+                                    1.dp,
+                                    if (selected) colors.accentPassiveBorder else colors.border,
+                                    RoundedCornerShape(999.dp),
+                                )
                                 .clickable { pickedLang = lang.code }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                         ) {
                             Text(
                                 text = lang.label,
-                                fontFamily = DmSansFamily,
+                                fontFamily = UrbanistFamily,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                 fontSize = 13.sp,
-                                color = if (selected) colors.accentForeground else colors.foreground,
+                                color = if (selected) colors.accentPassiveInk else colors.foreground,
                             )
                         }
                     }
@@ -758,13 +829,16 @@ fun TranscriptDetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column {
-                        Text("Estilo limpo e pontuado (Clean)", fontFamily = DmSansFamily, fontSize = 14.sp, color = colors.foreground)
-                        Text("Desative para transcrição literal (Verbatim)", fontFamily = DmSansFamily, fontSize = 12.sp, color = colors.mutedForeground)
+                        Text("Estilo limpo e pontuado (Clean)", fontFamily = UrbanistFamily, fontWeight = FontWeight.Medium, fontSize = 14.sp, color = colors.foreground)
+                        Text("Desative para transcrição literal (Verbatim)", fontFamily = UrbanistFamily, fontSize = 12.sp, color = colors.mutedForeground)
                     }
                     Switch(
                         checked = pickedClean,
                         onCheckedChange = { pickedClean = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = colors.primaryForeground, checkedTrackColor = colors.primary),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colors.background,
+                            checkedTrackColor = colors.foreground,
+                        ),
                     )
                 }
 
@@ -781,7 +855,7 @@ fun TranscriptDetailScreen(
                             cleanStyle = pickedClean,
                         )
                     },
-                    style = EditorialButtonStyle.OLIVE,
+                    style = EditorialButtonStyle.PRIMARY,
                     enabled = installedModels.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -792,10 +866,141 @@ fun TranscriptDetailScreen(
 }
 
 @Composable
-private fun WordSyncedSegmentCard(
+private fun StickyAudioPlayerBar(
+    playback: PlaybackState,
+    hasWordTimestamps: Boolean,
+    wordSyncMode: Boolean,
+    onToggleWordSync: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+) {
+    val colors = OpenstyleTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.card)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MonoEyebrow("PLAYER SINCRONIZADO · 10 MS")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (hasWordTimestamps) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(if (wordSyncMode) colors.accentPassiveBg else colors.secondary)
+                            .border(
+                                1.dp,
+                                if (wordSyncMode) colors.accentPassiveBorder else Color.Transparent,
+                                RoundedCornerShape(5.dp),
+                            )
+                            .clickable(onClick = onToggleWordSync)
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = if (wordSyncMode) "TOCAR PALAVRA" else "SELEÇÃO LIVRE",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 9.5.sp,
+                            color = if (wordSyncMode) colors.accentPassiveInk else colors.mutedForeground,
+                            letterSpacing = 0.6.sp,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(colors.secondary)
+                        .clickable(onClick = onCycleSpeed)
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = AudioPlayerController.formatSpeed(playback.speed),
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.sp,
+                        color = colors.foreground,
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(colors.primary)
+                    .clickable(onClick = onTogglePlayPause),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (playback.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    contentDescription = if (playback.isPlaying) "Pausar" else "Reproduzir",
+                    tint = colors.primaryForeground,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Slider(
+                    value = playback.positionMs.toFloat().coerceIn(0f, playback.durationMs.coerceAtLeast(1L).toFloat()),
+                    onValueChange = { onSeekTo(it.toLong()) },
+                    valueRange = 0f..(playback.durationMs.coerceAtLeast(1L).toFloat()),
+                    colors = SliderDefaults.colors(
+                        thumbColor = colors.accentPassiveInk,
+                        activeTrackColor = colors.accentPassiveInk,
+                        inactiveTrackColor = colors.secondary,
+                    ),
+                    modifier = Modifier.height(22.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = formatDurationMs(playback.positionMs),
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.sp,
+                        color = colors.accentPassiveInk,
+                    )
+                    Text(
+                        text = formatDurationMs(playback.durationMs),
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 10.sp,
+                        color = colors.mutedForeground,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Clean 2-column Openstyle Mac v3.3 transcript line:
+ * fixed-width mono timestamp on the left + tappable word-synced Urbanist paragraph on the right.
+ */
+@Composable
+private fun WordSyncedTranscriptRow(
     segment: TranscriptSegmentEntity,
     words: List<WordTimestamp>,
     activePositionMs: Long?,
+    isSegmentActive: Boolean,
     onSeekToWord: (Long) -> Unit,
 ) {
     val colors = OpenstyleTheme.colors
@@ -818,8 +1023,8 @@ private fun WordSyncedSegmentCard(
                     if (idx == activeWordIdx) {
                         withStyle(
                             SpanStyle(
-                                background = colors.primary.copy(alpha = 0.25f),
-                                color = colors.foreground,
+                                background = colors.accentPassiveBg,
+                                color = colors.accentPassiveInk,
                                 fontWeight = FontWeight.SemiBold,
                             ),
                         ) {
@@ -837,27 +1042,40 @@ private fun WordSyncedSegmentCard(
     }
 
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val rowBg = if (isSegmentActive) colors.card else colors.card
+    val rowBorder = if (isSegmentActive) colors.accentPassiveBorder else colors.border
 
-    EditorialCard(
-        highlighted = activeWordIdx >= 0,
-        padding = PaddingValues(16.dp),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(rowBg)
+            .border(1.dp, rowBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
     ) {
         Text(
-            text = "${formatDurationMs(segment.startMs)} – ${formatDurationMs(segment.endMs)}",
+            text = formatDurationMs(segment.startMs),
             fontFamily = JetBrainsMonoFamily,
-            fontSize = 10.sp,
-            color = if (activeWordIdx >= 0) colors.primary else colors.mutedForeground,
-            letterSpacing = 0.8.sp,
+            fontWeight = if (isSegmentActive) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 11.sp,
+            color = if (isSegmentActive) colors.accentPassiveInk else colors.mutedForeground,
+            modifier = Modifier
+                .width(52.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .clickable { onSeekToWord(segment.startMs) }
+                .padding(top = 4.dp),
         )
-        Spacer(modifier = Modifier.height(8.dp))
+
         Text(
             text = annotated,
-            fontFamily = DmSansFamily,
-            fontSize = 16.sp,
-            lineHeight = 26.sp,
+            fontFamily = UrbanistFamily,
+            fontSize = 15.5.sp,
+            lineHeight = 24.sp,
             onTextLayout = { layoutResult = it },
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .pointerInput(words) {
                     detectTapGestures { offset ->
                         val layout = layoutResult ?: return@detectTapGestures

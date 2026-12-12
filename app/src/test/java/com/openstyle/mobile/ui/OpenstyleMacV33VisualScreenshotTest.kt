@@ -1,0 +1,321 @@
+package com.openstyle.mobile.ui
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.ComposeView
+import androidx.test.core.app.ActivityScenario
+import com.openstyle.mobile.OpenstyleApp
+import com.openstyle.mobile.asr.WordTimestamp
+import com.openstyle.mobile.audio.LivePartialDraft
+import com.openstyle.mobile.audio.PlaybackState
+import com.openstyle.mobile.data.db.TranscriptionSource
+import com.openstyle.mobile.data.db.TranscriptionStatus
+import com.openstyle.mobile.data.prefs.ThemeMode
+import com.openstyle.mobile.model.ModelCatalog
+import com.openstyle.mobile.ui.screens.detail.TranscriptDetailScreen
+import com.openstyle.mobile.ui.screens.library.LibraryScreen
+import com.openstyle.mobile.ui.screens.models.ModelsSettingsScreen
+import com.openstyle.mobile.ui.screens.record.LiveRecordingScreen
+import com.openstyle.mobile.ui.theme.OpenstyleTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w412dp-h915dp-420dpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class OpenstyleMacV33VisualScreenshotTest {
+
+    private val outputDir: File
+        get() = File("build/visual_evidence").apply { mkdirs() }
+
+    @Test
+    fun renderAllFourMacV33ScreensLightAndDark() {
+        val app = RuntimeEnvironment.getApplication() as OpenstyleApp
+        val container = app.container
+
+        // Seed realistic PT-BR library items, including a multi-segment long recording with 10 ms word timestamps
+        val detailId = "visual-detail-long"
+        val liveId = "visual-live-session"
+        val shareId = "visual-whatsapp-share"
+
+        runBlocking {
+            container.repository.delete(detailId)
+            container.repository.delete(liveId)
+            container.repository.delete(shareId)
+
+            // 1. Long recording (like user's 54m48s dogfooding file) with 12 segments & 10 ms words
+            container.repository.create(
+                id = detailId,
+                title = "Voz 261209 090923 · Revisão de Produto",
+                source = TranscriptionSource.IMPORT,
+                status = TranscriptionStatus.DONE,
+                modelId = ModelCatalog.ID_COHERE_Q8_0,
+                modelLabel = "COHERE 2.0 Q8_0",
+                language = "pt",
+                cleanStyle = true,
+            )
+
+            val paragraphs = listOf(
+                "Então a gente validou o fluxo de transcrição local no aparelho e a qualidade em português ficou excelente mesmo em gravações longas de quase uma hora.",
+                "O recurso de acompanhar as palavras em sincronia de dez milissegundos enquanto o áudio toca facilita muito revisar trechos específicos sem perder o contexto.",
+                "Agora o player fica fixo no topo da tela e acompanha a leitura automaticamente, mas basta rolar com o dedo para inspecionar qualquer ponto e tocar em Seguir áudio para voltar.",
+                "Na gravação ao vivo, o detector de pausas agora calibra o piso de ruído real do microfone e fecha cada frase em meio segundo sem esperar vinte e dois segundos.",
+                "Mesmo falando sem parar em ritmo acelerado, o corte acontece no micro-respiro mais silencioso entre oito e doze segundos, preservando todas as sílabas.",
+                "Enquanto você fala, rascunhos especulativos em itálico aparecem a cada três segundos e são substituídos pelo texto final pontuado assim que a pausa fecha.",
+                "O visual segue o sistema de design atual do Openstyle no Mac, usando Space Grotesk nos títulos, Urbanist no corpo e JetBrains Mono nos timestamps e badges.",
+                "A paleta neutra com fundo cinza claro e cartões brancos mantém o foco no texto, reservando o azul para a palavra ativa e o coral apenas para gravação ao vivo.",
+            )
+
+            paragraphs.forEachIndexed { idx, text ->
+                val startMs = idx * 14_000L
+                val endMs = startMs + 13_200L
+                val tokens = text.split(" ")
+                val step = 12_800L / tokens.size.coerceAtLeast(1)
+                val words = tokens.mapIndexed { wIdx, word ->
+                    val t0 = startMs + wIdx * step
+                    val t1 = (t0 + step - 40L).coerceAtLeast(t0 + 60L)
+                    WordTimestamp(t0Ms = t0, t1Ms = t1, text = word)
+                }
+                container.repository.appendSegment(
+                    transcriptionId = detailId,
+                    chunkIndex = idx,
+                    startMs = startMs,
+                    endMs = endMs,
+                    text = text,
+                    words = words,
+                )
+            }
+            val detailSaved = container.repository.getById(detailId)!!
+            container.repository.update(
+                detailSaved.copy(
+                    durationMs = 3_288_512L,
+                    rtf = 0.86,
+                ),
+            )
+
+            // 2. WhatsApp Share entry
+            container.repository.create(
+                id = shareId,
+                title = "Áudio do WhatsApp · Impostos e Viagem",
+                source = TranscriptionSource.SHARE,
+                status = TranscriptionStatus.DONE,
+                modelId = ModelCatalog.ID_COHERE_Q8_0,
+                modelLabel = "COHERE 2.0 Q8_0",
+                language = "pt",
+                cleanStyle = true,
+            )
+            container.repository.appendSegment(
+                transcriptionId = shareId,
+                chunkIndex = 0,
+                startMs = 0L,
+                endMs = 25_000L,
+                text = "Viajantes podem trazer até mil dólares em compras isentas de imposto ao retornar por via aérea.",
+                words = emptyList(),
+            )
+            val shareSaved = container.repository.getById(shareId)!!
+            container.repository.update(shareSaved.copy(durationMs = 25_000L, rtf = 0.42))
+
+            // 3. Active live recording entry with 2 committed final lines
+            container.repository.create(
+                id = liveId,
+                title = "Gravação · 12 dez. · 20:15",
+                source = TranscriptionSource.LIVE,
+                status = TranscriptionStatus.RECORDING,
+                modelId = ModelCatalog.ID_COHERE_Q8_0,
+                modelLabel = "COHERE 2.0 Q8_0",
+                language = "pt",
+                cleanStyle = true,
+            )
+            container.repository.appendSegment(
+                transcriptionId = liveId,
+                chunkIndex = 0,
+                startMs = 800L,
+                endMs = 6_800L,
+                text = "Então eu consigo ir falando naturalmente e cada frase já aparece pontuada logo após uma pausa curta.",
+                words = emptyList(),
+            )
+            container.repository.appendSegment(
+                transcriptionId = liveId,
+                chunkIndex = 1,
+                startMs = 7_400L,
+                endMs = 13_100L,
+                text = "A latência ficou muito mais leve porque o detector agora entende o ruído real do ambiente.",
+                words = emptyList(),
+            )
+            val liveSaved = container.repository.getById(liveId)!!
+            container.repository.update(liveSaved.copy(durationMs = 18_400L))
+        }
+
+        val detailEntity = runBlocking { container.repository.getById(detailId)!! }
+        val detailSegments = runBlocking { container.repository.observeSegments(detailId).first() }
+        val activeWordPlayback = PlaybackState(
+            isReady = true,
+            isPlaying = true,
+            positionMs = 15_600L, // Inside segment 1 ("acompanhar as palavras")
+            durationMs = 3_288_512L,
+            speed = 1.25f,
+            loadedPath = "preview.wav",
+        )
+        val previewPartial = LivePartialDraft(
+            chunkIndex = 2,
+            startMs = 13_800L,
+            endMs = 18_400L,
+            text = "E enquanto eu continuo falando sem parar, este rascunho em itálico já vai antecipando",
+        )
+
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            capture(scenario, "screen_library_light.png", ThemeMode.LIGHT) {
+                LibraryScreen(
+                    container = container,
+                    onStartRecord = {},
+                    onImportAudio = {},
+                    onOpenDetail = {},
+                    onOpenModels = {},
+                )
+            }
+
+            capture(scenario, "screen_library_dark.png", ThemeMode.DARK) {
+                LibraryScreen(
+                    container = container,
+                    onStartRecord = {},
+                    onImportAudio = {},
+                    onOpenDetail = {},
+                    onOpenModels = {},
+                )
+            }
+
+            capture(scenario, "screen_record_live_light.png", ThemeMode.LIGHT) {
+                LiveRecordingScreen(
+                    container = container,
+                    transcriptionId = liveId,
+                    previewPartialDraft = previewPartial,
+                    onFinishedNavigateToDetail = {},
+                )
+            }
+
+            capture(scenario, "screen_record_live_dark.png", ThemeMode.DARK) {
+                LiveRecordingScreen(
+                    container = container,
+                    transcriptionId = liveId,
+                    previewPartialDraft = previewPartial,
+                    onFinishedNavigateToDetail = {},
+                )
+            }
+
+            capture(scenario, "screen_detail_wordsync_light.png", ThemeMode.LIGHT) {
+                TranscriptDetailScreen(
+                    container = container,
+                    transcriptionId = detailId,
+                    initialEntity = detailEntity,
+                    initialSegments = detailSegments,
+                    initialAutoFollowEnabled = true,
+                    previewPlaybackState = activeWordPlayback,
+                    onBack = {},
+                )
+            }
+
+            capture(scenario, "screen_detail_autofollow_pill_light.png", ThemeMode.LIGHT) {
+                TranscriptDetailScreen(
+                    container = container,
+                    transcriptionId = detailId,
+                    initialEntity = detailEntity,
+                    initialSegments = detailSegments,
+                    initialAutoFollowEnabled = false,
+                    initialFirstVisibleItemIndex = 5,
+                    previewPlaybackState = activeWordPlayback,
+                    onBack = {},
+                )
+            }
+
+            capture(scenario, "screen_detail_dark.png", ThemeMode.DARK) {
+                TranscriptDetailScreen(
+                    container = container,
+                    transcriptionId = detailId,
+                    initialEntity = detailEntity,
+                    initialSegments = detailSegments,
+                    initialAutoFollowEnabled = false,
+                    previewPlaybackState = activeWordPlayback,
+                    onBack = {},
+                )
+            }
+
+            capture(scenario, "screen_models_settings_light.png", ThemeMode.LIGHT) {
+                ModelsSettingsScreen(
+                    container = container,
+                    onBack = {},
+                )
+            }
+        }
+    }
+
+    private fun capture(
+        scenario: ActivityScenario<ComponentActivity>,
+        fileName: String,
+        themeMode: ThemeMode,
+        content: @Composable () -> Unit,
+    ) {
+        val widthPx = 1080
+        val heightPx = 2400
+        var composeViewRef: ComposeView? = null
+
+        scenario.onActivity { activity ->
+            val cv = ComposeView(activity).apply {
+                layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
+                setContent {
+                    OpenstyleTheme(themeMode = themeMode) {
+                        content()
+                    }
+                }
+            }
+            activity.setContentView(cv)
+            val wSpec = View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY)
+            val hSpec = View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
+            cv.measure(wSpec, hSpec)
+            cv.layout(0, 0, widthPx, heightPx)
+            composeViewRef = cv
+        }
+
+        // Let Room flows and Compose frames settle on the main looper
+        repeat(6) {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(60)
+            scenario.onActivity {
+                val view = composeViewRef ?: return@onActivity
+                val wSpec = View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY)
+                val hSpec = View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
+                view.measure(wSpec, hSpec)
+                view.layout(0, 0, widthPx, heightPx)
+            }
+        }
+
+        var bmp: Bitmap? = null
+        scenario.onActivity {
+            val view = composeViewRef ?: return@onActivity
+            val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            bmp = bitmap
+        }
+
+        val rendered = requireNotNull(bmp) { "Failed to render $fileName" }
+        val outFile = File(outputDir, fileName)
+        FileOutputStream(outFile).use { fos ->
+            rendered.compress(Bitmap.CompressFormat.PNG, 100, fos)
+        }
+        rendered.recycle()
+        assertTrue("Screenshot $fileName was empty", outFile.exists() && outFile.length() > 15_000L)
+    }
+}

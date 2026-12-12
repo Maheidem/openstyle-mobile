@@ -13,7 +13,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.openstyle.mobile.data.prefs.ThemeMode
 
-val LocalOpenstyleColors = staticCompositionLocalOf { WarmPaperColors }
+val LocalOpenstyleColors = staticCompositionLocalOf { MacLightColors }
 
 object OpenstyleTheme {
     val colors: OpenstyleColors
@@ -30,7 +30,7 @@ fun OpenstyleTheme(
         ThemeMode.DARK -> true
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val palette = if (useDark) WarmInkColors else WarmPaperColors
+    val palette = if (useDark) MacDarkColors else MacLightColors
 
     val colorScheme = if (useDark) {
         darkColorScheme(
@@ -42,7 +42,7 @@ fun OpenstyleTheme(
             onBackground = palette.foreground,
             surface = palette.card,
             onSurface = palette.foreground,
-            surfaceVariant = palette.muted,
+            surfaceVariant = palette.secondary,
             onSurfaceVariant = palette.mutedForeground,
             outline = palette.border,
             error = palette.destructive,
@@ -58,7 +58,7 @@ fun OpenstyleTheme(
             onBackground = palette.foreground,
             surface = palette.card,
             onSurface = palette.foreground,
-            surfaceVariant = palette.muted,
+            surfaceVariant = palette.secondary,
             onSurfaceVariant = palette.mutedForeground,
             outline = palette.border,
             error = palette.destructive,

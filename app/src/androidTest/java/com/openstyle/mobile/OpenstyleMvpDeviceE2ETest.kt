@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.openstyle.mobile.asr.ChunkStatus
 import com.openstyle.mobile.asr.ChunkedTranscriber
 import com.openstyle.mobile.audio.AudioDecoder
+import com.openstyle.mobile.audio.LivePartialDraft
 import com.openstyle.mobile.audio.LiveRecordingState
 import com.openstyle.mobile.audio.WavWriter
 import com.openstyle.mobile.data.db.TranscriptionSource
@@ -372,6 +373,12 @@ class OpenstyleMvpDeviceE2ETest {
                 LiveRecordingScreen(
                     container = container,
                     transcriptionId = liveId,
+                    previewPartialDraft = LivePartialDraft(
+                        chunkIndex = 1,
+                        startMs = 9_800L,
+                        endMs = 12_600L,
+                        text = "E enquanto eu continuo falando, este rascunho em itálico aparece em tempo real",
+                    ),
                     onFinishedNavigateToDetail = {},
                 )
             }

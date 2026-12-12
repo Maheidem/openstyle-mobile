@@ -61,15 +61,16 @@ import com.openstyle.mobile.ui.components.EditorialButton
 import com.openstyle.mobile.ui.components.EditorialButtonStyle
 import com.openstyle.mobile.ui.components.EditorialCard
 import com.openstyle.mobile.ui.components.EditorialProgressBar
-import com.openstyle.mobile.ui.components.EditorialTitle
+import com.openstyle.mobile.ui.components.LiveBadge
 import com.openstyle.mobile.ui.components.MonoEyebrow
 import com.openstyle.mobile.ui.components.NeutralBadge
-import com.openstyle.mobile.ui.components.OliveBadge
+import com.openstyle.mobile.ui.components.PageHeader
+import com.openstyle.mobile.ui.components.PassiveBadge
 import com.openstyle.mobile.ui.components.formatDurationMs
-import com.openstyle.mobile.ui.theme.DmSansFamily
-import com.openstyle.mobile.ui.theme.InstrumentSerifFamily
 import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
+import com.openstyle.mobile.ui.theme.SpaceGroteskFamily
+import com.openstyle.mobile.ui.theme.UrbanistFamily
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -89,6 +90,7 @@ fun LibraryScreen(
         container.repository.observeAll(searchQuery)
     }.collectAsState(initial = emptyList())
 
+    val liveState by container.liveRecorder.state.collectAsState()
     val settings by container.preferences.settingsFlow.collectAsState(
         initial = com.openstyle.mobile.data.prefs.UserSettings(container.recommendedModelId),
     )
@@ -115,14 +117,14 @@ fun LibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     EditorialButton(
-                        text = "Gravar ao vivo",
+                        text = if (liveState.isRecording) "Voltar à gravação" else "Gravar ao vivo",
                         onClick = {
                             if (hasInstalledModel) onStartRecord() else onOpenModels()
                         },
-                        style = EditorialButtonStyle.INK,
+                        style = if (liveState.isRecording) EditorialButtonStyle.LIVE else EditorialButtonStyle.PRIMARY,
                         modifier = Modifier.weight(1f),
                         leadingIcon = {
                             Icon(
@@ -138,7 +140,7 @@ fun LibraryScreen(
                             if (hasInstalledModel) onImportAudio() else onOpenModels()
                         },
                         style = EditorialButtonStyle.OUTLINE,
-                        modifier = Modifier.weight(0.85f),
+                        modifier = Modifier.weight(0.82f),
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Outlined.AudioFile,
@@ -157,7 +159,7 @@ fun LibraryScreen(
                 .statusBarsPadding()
                 .padding(innerPadding),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "header") {
                 Row(
@@ -169,46 +171,46 @@ fun LibraryScreen(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (hasInstalledModel) colors.accent else colors.card)
+                            .background(if (hasInstalledModel) colors.accentPassiveBg else colors.card)
                             .border(
                                 BorderStroke(
                                     1.dp,
-                                    if (hasInstalledModel) colors.primary.copy(alpha = 0.35f) else colors.border,
+                                    if (hasInstalledModel) colors.accentPassiveBorder else colors.border,
                                 ),
                                 RoundedCornerShape(999.dp),
                             )
                             .clickable(onClick = onOpenModels)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(if (hasInstalledModel) colors.primary else colors.destructive),
+                                .background(if (hasInstalledModel) colors.accentPassiveInk else colors.destructive),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = activeModelSpec?.shortLabel ?: "INSTALAR MODELO",
-                            color = if (hasInstalledModel) colors.accentForeground else colors.foreground,
+                            color = if (hasInstalledModel) colors.accentPassiveInk else colors.foreground,
                             fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                             fontSize = 10.sp,
-                            letterSpacing = 0.8.sp,
+                            letterSpacing = 0.7.sp,
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Icon(
                             imageVector = Icons.Outlined.Tune,
                             contentDescription = "Modelos e Ajustes",
-                            tint = if (hasInstalledModel) colors.accentForeground else colors.mutedForeground,
+                            tint = if (hasInstalledModel) colors.accentPassiveInk else colors.mutedForeground,
                             modifier = Modifier.size(13.dp),
                         )
                     }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
-                EditorialTitle(
-                    accentWord = "Biblioteca",
+                PageHeader(
+                    title = "Biblioteca",
                     subtitle = "Gravações ao vivo e áudios importados transcritos localmente no aparelho.",
                 )
             }
@@ -217,10 +219,10 @@ fun LibraryScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(999.dp))
                         .background(colors.card)
-                        .border(1.dp, colors.border, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                        .border(1.dp, colors.border, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -235,7 +237,7 @@ fun LibraryScreen(
                             Text(
                                 text = "Buscar por título ou palavra transcrita...",
                                 color = colors.mutedForeground,
-                                fontFamily = DmSansFamily,
+                                fontFamily = UrbanistFamily,
                                 fontSize = 14.sp,
                             )
                         }
@@ -243,10 +245,10 @@ fun LibraryScreen(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             singleLine = true,
-                            cursorBrush = SolidColor(colors.primary),
+                            cursorBrush = SolidColor(colors.ring),
                             textStyle = TextStyle(
                                 color = colors.foreground,
-                                fontFamily = DmSansFamily,
+                                fontFamily = UrbanistFamily,
                                 fontSize = 14.sp,
                             ),
                             modifier = Modifier.fillMaxWidth(),
@@ -271,20 +273,21 @@ fun LibraryScreen(
             if (!hasInstalledModel) {
                 item(key = "no_model_banner") {
                     DashedEmptyState {
-                        MonoEyebrow("PRIMEIRO PASSO", color = colors.primary)
+                        MonoEyebrow("PRIMEIRO PASSO", color = colors.accentPassiveInk)
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "Baixe um modelo local Cohere 2.0",
-                            fontFamily = InstrumentSerifFamily,
-                            fontSize = 26.sp,
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 22.sp,
                             color = colors.foreground,
                             textAlign = TextAlign.Center,
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "Os pesos ficam salvos apenas no seu celular para transcrições privadas e sem limite.",
-                            fontFamily = DmSansFamily,
-                            fontSize = 13.sp,
+                            fontFamily = UrbanistFamily,
+                            fontSize = 13.5.sp,
                             color = colors.mutedForeground,
                             textAlign = TextAlign.Center,
                         )
@@ -292,7 +295,7 @@ fun LibraryScreen(
                         EditorialButton(
                             text = "Configurar modelos",
                             onClick = onOpenModels,
-                            style = EditorialButtonStyle.OLIVE,
+                            style = EditorialButtonStyle.PRIMARY,
                         )
                     }
                 }
@@ -309,7 +312,7 @@ fun LibraryScreen(
                             } else {
                                 "Nenhum trecho encontrado para \"$searchQuery\"."
                             },
-                            fontFamily = DmSansFamily,
+                            fontFamily = UrbanistFamily,
                             fontSize = 14.sp,
                             color = colors.mutedForeground,
                             textAlign = TextAlign.Center,
@@ -351,6 +354,7 @@ private fun TranscriptionListCard(
 ) {
     val colors = OpenstyleTheme.colors
     val isInProgress = TranscriptionStatus.isInProgress(item.status)
+    val isLiveActive = item.status == TranscriptionStatus.RECORDING
     val sourceLabel = when (item.source) {
         TranscriptionSource.LIVE -> "AO VIVO"
         TranscriptionSource.SHARE -> "WHATSAPP · SHARE"
@@ -358,7 +362,8 @@ private fun TranscriptionListCard(
     }
 
     EditorialCard(
-        highlighted = isInProgress,
+        highlighted = isInProgress && !isLiveActive,
+        liveHighlighted = isLiveActive,
         onClick = onClick,
         padding = PaddingValues(16.dp),
     ) {
@@ -371,10 +376,10 @@ private fun TranscriptionListCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (item.source == TranscriptionSource.LIVE || isInProgress) {
-                    OliveBadge(text = sourceLabel, showDot = isInProgress)
-                } else {
-                    NeutralBadge(text = sourceLabel)
+                when {
+                    isLiveActive -> LiveBadge(text = sourceLabel, showDot = true)
+                    isInProgress -> PassiveBadge(text = sourceLabel, showDot = true)
+                    else -> NeutralBadge(text = sourceLabel)
                 }
                 if (item.durationMs > 0L) {
                     NeutralBadge(text = formatDurationMs(item.durationMs))
@@ -385,7 +390,7 @@ private fun TranscriptionListCard(
                 color = colors.mutedForeground,
                 fontFamily = JetBrainsMonoFamily,
                 fontSize = 10.sp,
-                letterSpacing = 0.6.sp,
+                letterSpacing = 0.5.sp,
             )
         }
 
@@ -394,9 +399,10 @@ private fun TranscriptionListCard(
         Text(
             text = item.title,
             color = colors.foreground,
-            fontFamily = DmSansFamily,
+            fontFamily = UrbanistFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = 16.sp,
+            lineHeight = 21.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -408,7 +414,7 @@ private fun TranscriptionListCard(
             } else {
                 0.2f
             }
-            EditorialProgressBar(progress = frac)
+            EditorialProgressBar(progress = frac, isLive = isLiveActive)
             Spacer(modifier = Modifier.height(6.dp))
             val statusMsg = when (item.status) {
                 TranscriptionStatus.DECODING -> "DECODIFICANDO ÁUDIO..."
@@ -420,7 +426,10 @@ private fun TranscriptionListCard(
                 }
                 else -> "NA FILA..."
             }
-            MonoEyebrow(statusMsg, color = colors.primary)
+            MonoEyebrow(
+                text = statusMsg,
+                color = if (isLiveActive) colors.live else colors.accentPassiveInk,
+            )
         } else if (item.status == TranscriptionStatus.FAILED || item.status == TranscriptionStatus.INTERRUPTED) {
             Spacer(modifier = Modifier.height(8.dp))
             NeutralBadge(
@@ -430,11 +439,11 @@ private fun TranscriptionListCard(
         }
 
         if (item.fullText.isNotBlank()) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(7.dp))
             Text(
                 text = item.fullText.replace('\n', ' '),
                 color = colors.mutedForeground,
-                fontFamily = DmSansFamily,
+                fontFamily = UrbanistFamily,
                 fontSize = 13.5.sp,
                 lineHeight = 20.sp,
                 maxLines = 3,
@@ -443,28 +452,24 @@ private fun TranscriptionListCard(
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val meta = buildString {
-                if (item.modelLabel.isNotBlank()) append(item.modelLabel)
-                if (item.language.isNotBlank()) {
-                    if (isNotEmpty()) append(" · ")
-                    append(item.language.uppercase(Locale.US))
-                }
-                if (item.rtf != null && item.rtf > 0.0) {
-                    if (isNotEmpty()) append(" · ")
-                    append(String.format(Locale.US, "%.2fx RTF", item.rtf))
-                }
+        val meta = buildString {
+            if (item.modelLabel.isNotBlank()) append(item.modelLabel)
+            if (item.language.isNotBlank()) {
+                if (isNotEmpty()) append(" · ")
+                append(item.language.uppercase(Locale.US))
             }
+            if (item.rtf != null && item.rtf > 0.0) {
+                if (isNotEmpty()) append(" · ")
+                append(String.format(Locale.US, "%.2fx RTF", item.rtf))
+            }
+        }
+        if (meta.isNotEmpty()) {
             Text(
                 text = meta,
                 color = colors.mutedForeground,
                 fontFamily = JetBrainsMonoFamily,
                 fontSize = 10.sp,
-                letterSpacing = 0.6.sp,
+                letterSpacing = 0.5.sp,
             )
         }
     }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -57,15 +58,16 @@ import com.openstyle.mobile.ui.components.EditorialButton
 import com.openstyle.mobile.ui.components.EditorialButtonStyle
 import com.openstyle.mobile.ui.components.EditorialCard
 import com.openstyle.mobile.ui.components.EditorialProgressBar
-import com.openstyle.mobile.ui.components.EditorialTitle
 import com.openstyle.mobile.ui.components.FiveDotMeter
 import com.openstyle.mobile.ui.components.MonoEyebrow
 import com.openstyle.mobile.ui.components.NeutralBadge
-import com.openstyle.mobile.ui.components.OliveBadge
-import com.openstyle.mobile.ui.theme.DmSansFamily
-import com.openstyle.mobile.ui.theme.InstrumentSerifFamily
+import com.openstyle.mobile.ui.components.PageHeader
+import com.openstyle.mobile.ui.components.PassiveBadge
+import com.openstyle.mobile.ui.components.SegmentedControl
 import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
+import com.openstyle.mobile.ui.theme.SpaceGroteskFamily
+import com.openstyle.mobile.ui.theme.UrbanistFamily
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -102,12 +104,12 @@ fun ModelsSettingsScreen(
                 .navigationBarsPadding()
                 .padding(innerPadding),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "top_nav") {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(999.dp))
                         .clickable(onClick = onBack)
                         .padding(vertical = 6.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -125,8 +127,8 @@ fun ModelsSettingsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 MonoEyebrow("MOTOR LOCAL · TRANSCRIBE.CPP ${container.asrEngineManager.libraryVersion()}")
                 Spacer(modifier = Modifier.height(6.dp))
-                EditorialTitle(
-                    accentWord = "Modelos",
+                PageHeader(
+                    title = "Modelos",
                     subtitle = "Pesos GGUF executados 100% no aparelho com timestamps nativos de 10 ms.",
                 )
             }
@@ -139,9 +141,9 @@ fun ModelsSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         MonoEyebrow("HARDWARE DETECTADO")
-                        OliveBadge(text = ramTier)
+                        PassiveBadge(text = ramTier)
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -149,8 +151,9 @@ fun ModelsSettingsScreen(
                         Column {
                             Text(
                                 text = String.format(Locale.US, "%.1f GB", ramGb),
-                                fontFamily = InstrumentSerifFamily,
-                                fontSize = 28.sp,
+                                fontFamily = SpaceGroteskFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 24.sp,
                                 color = colors.foreground,
                             )
                             MonoEyebrow("RAM ÚTIL")
@@ -158,8 +161,9 @@ fun ModelsSettingsScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
                                 text = ModelCatalog.formatBytes(usedBytes),
-                                fontFamily = InstrumentSerifFamily,
-                                fontSize = 28.sp,
+                                fontFamily = SpaceGroteskFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 24.sp,
                                 color = colors.foreground,
                             )
                             MonoEyebrow("EM MODELOS")
@@ -167,8 +171,9 @@ fun ModelsSettingsScreen(
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
                                 text = ModelCatalog.formatBytes(freeBytes),
-                                fontFamily = InstrumentSerifFamily,
-                                fontSize = 28.sp,
+                                fontFamily = SpaceGroteskFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 24.sp,
                                 color = colors.foreground,
                             )
                             MonoEyebrow("LIVRES")
@@ -185,7 +190,7 @@ fun ModelsSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                MonoEyebrow("CARREGADO EM RAM", color = colors.primary)
+                                MonoEyebrow("CARREGADO EM RAM", color = colors.accentPassiveInk)
                                 Text(
                                     text = "${ModelCatalog.findById(engineState.loadedModelId ?: "")?.shortLabel ?: "ASR"} · ${engineState.loadedThreads}T",
                                     fontFamily = JetBrainsMonoFamily,
@@ -243,14 +248,14 @@ fun ModelsSettingsScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "Silero VAD v6.2 (${ModelCatalog.formatBytes(ModelCatalog.sileroVad.expectedSizeBytes)})",
-                                fontFamily = DmSansFamily,
+                                fontFamily = UrbanistFamily,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 14.sp,
                                 color = colors.foreground,
                             )
                         }
                         when (vadState) {
-                            is ModelInstallState.Installed -> OliveBadge("PRONTO", showDot = true)
+                            is ModelInstallState.Installed -> PassiveBadge("PRONTO", showDot = true)
                             is ModelInstallState.Downloading -> NeutralBadge("BAIXANDO...")
                             else -> NeutralBadge("AUTOMÁTICO")
                         }
@@ -274,23 +279,24 @@ fun ModelsSettingsScreen(
                             val selected = settings.language == lang.code
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) colors.accent else colors.background)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) colors.accentPassiveBg else colors.background)
                                     .border(
                                         1.dp,
-                                        if (selected) colors.primary else colors.border,
-                                        RoundedCornerShape(8.dp),
+                                        if (selected) colors.accentPassiveBorder else colors.border,
+                                        RoundedCornerShape(999.dp),
                                     )
                                     .clickable {
                                         scope.launch { container.preferences.setLanguage(lang.code) }
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
                             ) {
                                 Text(
                                     text = lang.label,
-                                    fontFamily = DmSansFamily,
+                                    fontFamily = UrbanistFamily,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     fontSize = 13.sp,
-                                    color = if (selected) colors.accentForeground else colors.foreground,
+                                    color = if (selected) colors.accentPassiveInk else colors.foreground,
                                 )
                             }
                         }
@@ -308,14 +314,14 @@ fun ModelsSettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Estilo limpo e pontuado (Clean)",
-                                fontFamily = DmSansFamily,
+                                fontFamily = UrbanistFamily,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 14.sp,
                                 color = colors.foreground,
                             )
                             Text(
                                 text = "Desative para manter hesitações literais (Verbatim).",
-                                fontFamily = DmSansFamily,
+                                fontFamily = UrbanistFamily,
                                 fontSize = 12.sp,
                                 color = colors.mutedForeground,
                             )
@@ -324,8 +330,8 @@ fun ModelsSettingsScreen(
                             checked = settings.cleanStyle,
                             onCheckedChange = { v -> scope.launch { container.preferences.setCleanStyle(v) } },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = colors.primaryForeground,
-                                checkedTrackColor = colors.primary,
+                                checkedThumbColor = colors.background,
+                                checkedTrackColor = colors.foreground,
                             ),
                         )
                     }
@@ -336,31 +342,12 @@ fun ModelsSettingsScreen(
 
                     MonoEyebrow("THREADS DE CPU (4T RECOMENDADO)")
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(2 to "2T · Frio", 4 to "4T · Ideal", 6 to "6T · Pico").forEach { (t, label) ->
-                            val selected = settings.threads == t
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) colors.accent else colors.background)
-                                    .border(1.dp, if (selected) colors.primary else colors.border, RoundedCornerShape(8.dp))
-                                    .clickable { scope.launch { container.preferences.setThreads(t) } }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
-                                    color = if (selected) colors.accentForeground else colors.foreground,
-                                )
-                            }
-                        }
-                    }
+                    SegmentedControl(
+                        options = listOf(2 to "2T · Frio", 4 to "4T · Ideal", 6 to "6T · Pico"),
+                        selected = settings.threads,
+                        onSelect = { t -> scope.launch { container.preferences.setThreads(t) } },
+                        monoLabels = true,
+                    )
 
                     Spacer(modifier = Modifier.height(14.dp))
                     HorizontalDivider(thickness = 1.dp, color = colors.border)
@@ -374,14 +361,14 @@ fun ModelsSettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Manter áudio para replay e retranscrição",
-                                fontFamily = DmSansFamily,
+                                fontFamily = UrbanistFamily,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 14.sp,
                                 color = colors.foreground,
                             )
                             Text(
                                 text = "Permite tocar com destaque palavra a palavra de 10 ms.",
-                                fontFamily = DmSansFamily,
+                                fontFamily = UrbanistFamily,
                                 fontSize = 12.sp,
                                 color = colors.mutedForeground,
                             )
@@ -390,8 +377,8 @@ fun ModelsSettingsScreen(
                             checked = settings.keepAudioFiles,
                             onCheckedChange = { v -> scope.launch { container.preferences.setKeepAudioFiles(v) } },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = colors.primaryForeground,
-                                checkedTrackColor = colors.primary,
+                                checkedThumbColor = colors.background,
+                                checkedTrackColor = colors.foreground,
                             ),
                         )
                     }
@@ -400,34 +387,13 @@ fun ModelsSettingsScreen(
                     HorizontalDivider(thickness = 1.dp, color = colors.border)
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    MonoEyebrow("APARÊNCIA EDITORIAL")
+                    MonoEyebrow("APARÊNCIA")
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ThemeMode.entries.forEach { mode ->
-                            val selected = settings.themeMode == mode
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) colors.accent else colors.background)
-                                    .border(1.dp, if (selected) colors.primary else colors.border, RoundedCornerShape(8.dp))
-                                    .clickable { scope.launch { container.preferences.setThemeMode(mode) } }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = mode.label,
-                                    fontFamily = DmSansFamily,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    fontSize = 12.5.sp,
-                                    color = if (selected) colors.accentForeground else colors.foreground,
-                                )
-                            }
-                        }
-                    }
+                    SegmentedControl(
+                        options = ThemeMode.entries.map { it to it.label },
+                        selected = settings.themeMode,
+                        onSelect = { mode -> scope.launch { container.preferences.setThemeMode(mode) } },
+                    )
                 }
             }
 
@@ -461,35 +427,37 @@ private fun ModelSpecCard(
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (isRecommended) {
-                    OliveBadge("RECOMENDADO", showDot = true)
+                    PassiveBadge("RECOMENDADO", showDot = true)
                 } else {
                     NeutralBadge(spec.badge)
                 }
                 NeutralBadge(ModelCatalog.formatBytes(spec.expectedSizeBytes))
             }
             if (isInstalled && isSelected) {
-                OliveBadge("ATIVO")
+                PassiveBadge("ATIVO")
             }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
         Text(
             text = spec.title,
-            fontFamily = InstrumentSerifFamily,
-            fontSize = 26.sp,
-            lineHeight = 28.sp,
+            fontFamily = SpaceGroteskFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 21.sp,
+            lineHeight = 25.sp,
+            letterSpacing = (-0.3).sp,
             color = colors.foreground,
         )
         Text(
             text = spec.subtitle,
             fontFamily = JetBrainsMonoFamily,
             fontSize = 11.sp,
-            color = colors.primary,
+            color = colors.mutedForeground,
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = spec.description,
-            fontFamily = DmSansFamily,
+            fontFamily = UrbanistFamily,
             fontSize = 13.sp,
             lineHeight = 19.sp,
             color = colors.mutedForeground,
@@ -546,11 +514,11 @@ private fun ModelSpecCard(
                         text = "${ModelCatalog.formatBytes(state.downloadedBytes)} / ${ModelCatalog.formatBytes(state.totalBytes)}$speedStr",
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 10.sp,
-                        color = colors.primary,
+                        color = colors.accentPassiveInk,
                     )
                     Text(
                         text = "Cancelar",
-                        fontFamily = DmSansFamily,
+                        fontFamily = UrbanistFamily,
                         fontWeight = FontWeight.Medium,
                         fontSize = 12.sp,
                         color = colors.destructive,
@@ -562,7 +530,7 @@ private fun ModelSpecCard(
             is ModelInstallState.Verifying -> {
                 EditorialProgressBar(progress = 1f)
                 Spacer(modifier = Modifier.height(6.dp))
-                MonoEyebrow("VERIFICANDO INTEGRIDADE SHA-256...", color = colors.primary)
+                MonoEyebrow("VERIFICANDO INTEGRIDADE SHA-256...", color = colors.accentPassiveInk)
             }
 
             is ModelInstallState.Installed -> {
@@ -574,7 +542,7 @@ private fun ModelSpecCard(
                     EditorialButton(
                         text = if (isSelected) "Selecionado" else "Usar este modelo",
                         onClick = onSelect,
-                        style = if (isSelected) EditorialButtonStyle.OLIVE else EditorialButtonStyle.INK,
+                        style = if (isSelected) EditorialButtonStyle.SECONDARY else EditorialButtonStyle.PRIMARY,
                         modifier = Modifier.weight(1f),
                         leadingIcon = if (isSelected) {
                             { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(17.dp)) }
@@ -585,9 +553,9 @@ private fun ModelSpecCard(
                     IconButton(
                         onClick = onDelete,
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(BorderStroke(1.dp, colors.border), RoundedCornerShape(8.dp)),
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .border(BorderStroke(1.dp, colors.border), CircleShape),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DeleteOutline,
@@ -602,7 +570,7 @@ private fun ModelSpecCard(
             is ModelInstallState.Failed -> {
                 Text(
                     text = state.message,
-                    fontFamily = DmSansFamily,
+                    fontFamily = UrbanistFamily,
                     fontSize = 12.sp,
                     color = colors.destructive,
                 )

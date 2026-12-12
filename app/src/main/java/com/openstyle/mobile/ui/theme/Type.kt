@@ -11,48 +11,83 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.openstyle.mobile.R
 
-val InstrumentSerifFamily = FontFamily(
-    Font(resId = R.font.instrument_serif_regular, weight = FontWeight.Normal, style = FontStyle.Normal),
-    Font(resId = R.font.instrument_serif_italic, weight = FontWeight.Normal, style = FontStyle.Italic),
-)
-
 @OptIn(ExperimentalTextApi::class)
-val DmSansFamily = FontFamily(
+val SpaceGroteskFamily = FontFamily(
     Font(
-        resId = R.font.dm_sans,
-        weight = FontWeight.Light,
-        style = FontStyle.Normal,
-        variationSettings = FontVariation.Settings(FontVariation.weight(300)),
-    ),
-    Font(
-        resId = R.font.dm_sans,
+        resId = R.font.space_grotesk,
         weight = FontWeight.Normal,
         style = FontStyle.Normal,
         variationSettings = FontVariation.Settings(FontVariation.weight(400)),
     ),
     Font(
-        resId = R.font.dm_sans,
+        resId = R.font.space_grotesk,
         weight = FontWeight.Medium,
         style = FontStyle.Normal,
         variationSettings = FontVariation.Settings(FontVariation.weight(500)),
     ),
     Font(
-        resId = R.font.dm_sans,
+        resId = R.font.space_grotesk,
         weight = FontWeight.SemiBold,
         style = FontStyle.Normal,
         variationSettings = FontVariation.Settings(FontVariation.weight(600)),
     ),
     Font(
-        resId = R.font.dm_sans,
+        resId = R.font.space_grotesk,
+        weight = FontWeight.Bold,
+        style = FontStyle.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(700)),
+    ),
+)
+
+@OptIn(ExperimentalTextApi::class)
+val UrbanistFamily = FontFamily(
+    Font(
+        resId = R.font.urbanist,
+        weight = FontWeight.Light,
+        style = FontStyle.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(300)),
+    ),
+    Font(
+        resId = R.font.urbanist,
+        weight = FontWeight.Normal,
+        style = FontStyle.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(400)),
+    ),
+    Font(
+        resId = R.font.urbanist,
+        weight = FontWeight.Medium,
+        style = FontStyle.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(500)),
+    ),
+    Font(
+        resId = R.font.urbanist,
+        weight = FontWeight.SemiBold,
+        style = FontStyle.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(600)),
+    ),
+    Font(
+        resId = R.font.urbanist,
         weight = FontWeight.Bold,
         style = FontStyle.Normal,
         variationSettings = FontVariation.Settings(FontVariation.weight(700)),
     ),
     Font(
-        resId = R.font.dm_sans_italic,
+        resId = R.font.urbanist,
+        weight = FontWeight.ExtraBold,
+        style = FontStyle.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(800)),
+    ),
+    Font(
+        resId = R.font.urbanist_italic,
         weight = FontWeight.Normal,
         style = FontStyle.Italic,
         variationSettings = FontVariation.Settings(FontVariation.weight(400)),
+    ),
+    Font(
+        resId = R.font.urbanist_italic,
+        weight = FontWeight.Medium,
+        style = FontStyle.Italic,
+        variationSettings = FontVariation.Settings(FontVariation.weight(500)),
     ),
 )
 
@@ -76,53 +111,59 @@ val JetBrainsMonoFamily = FontFamily(
         style = FontStyle.Normal,
         variationSettings = FontVariation.Settings(FontVariation.weight(600)),
     ),
+    Font(
+        resId = R.font.jetbrains_mono,
+        weight = FontWeight.Bold,
+        style = FontStyle.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(700)),
+    ),
 )
 
 val OpenstyleTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = InstrumentSerifFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 44.sp,
-        lineHeight = 42.sp,
-        letterSpacing = (-0.8).sp,
+        fontFamily = SpaceGroteskFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 34.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.68).sp,
     ),
     displayMedium = TextStyle(
-        fontFamily = InstrumentSerifFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 34.sp,
-        lineHeight = 34.sp,
-        letterSpacing = (-0.4).sp,
+        fontFamily = SpaceGroteskFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 28.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.56).sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = InstrumentSerifFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 26.sp,
-        lineHeight = 28.sp,
-        letterSpacing = (-0.2).sp,
+        fontFamily = SpaceGroteskFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 22.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.44).sp,
     ),
     titleMedium = TextStyle(
-        fontFamily = DmSansFamily,
+        fontFamily = UrbanistFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 22.sp,
     ),
     bodyLarge = TextStyle(
-        fontFamily = DmSansFamily,
+        fontFamily = UrbanistFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
+        fontSize = 15.5.sp,
         lineHeight = 24.sp,
     ),
     bodyMedium = TextStyle(
-        fontFamily = DmSansFamily,
+        fontFamily = UrbanistFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 21.sp,
     ),
     bodySmall = TextStyle(
-        fontFamily = DmSansFamily,
+        fontFamily = UrbanistFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
+        fontSize = 12.5.sp,
+        lineHeight = 18.sp,
     ),
     labelMedium = TextStyle(
         fontFamily = JetBrainsMonoFamily,
@@ -136,6 +177,6 @@ val OpenstyleTypography = Typography(
         fontWeight = FontWeight.Medium,
         fontSize = 10.sp,
         lineHeight = 13.sp,
-        letterSpacing = 1.5.sp,
+        letterSpacing = 1.1.sp,
     ),
 )

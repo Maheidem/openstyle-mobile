@@ -36,30 +36,35 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openstyle.mobile.AppContainer
+import com.openstyle.mobile.audio.LivePartialDraft
 import com.openstyle.mobile.data.db.TranscriptionStatus
 import com.openstyle.mobile.service.TranscriptionService
 import com.openstyle.mobile.ui.components.DashedEmptyState
 import com.openstyle.mobile.ui.components.EditorialButton
 import com.openstyle.mobile.ui.components.EditorialButtonStyle
 import com.openstyle.mobile.ui.components.EditorialCard
-import com.openstyle.mobile.ui.components.EditorialTitle
+import com.openstyle.mobile.ui.components.LiveBadge
 import com.openstyle.mobile.ui.components.MonoEyebrow
-import com.openstyle.mobile.ui.components.OliveBadge
+import com.openstyle.mobile.ui.components.NeutralBadge
+import com.openstyle.mobile.ui.components.PageHeader
 import com.openstyle.mobile.ui.components.formatDurationMs
-import com.openstyle.mobile.ui.theme.DmSansFamily
-import com.openstyle.mobile.ui.theme.InstrumentSerifFamily
 import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
+import com.openstyle.mobile.ui.theme.SpaceGroteskFamily
+import com.openstyle.mobile.ui.theme.UrbanistFamily
 import java.util.Locale
 
 @Composable
 fun LiveRecordingScreen(
     container: AppContainer,
     transcriptionId: String,
+    previewPartialDraft: LivePartialDraft? = null,
     onFinishedNavigateToDetail: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -74,14 +79,20 @@ fun LiveRecordingScreen(
     }.collectAsState(initial = emptyList())
     val listState = rememberLazyListState()
 
-    LaunchedEffect(segments.size) {
-        if (segments.isNotEmpty()) {
-            listState.animateScrollToItem(segments.lastIndex)
+    val visiblePartial = remember(liveState.partialDraft, previewPartialDraft, segments) {
+        val candidate = liveState.partialDraft ?: previewPartialDraft
+        candidate?.takeIf { draft -> segments.none { seg -> seg.chunkIndex >= draft.chunkIndex } }
+    }
+
+    LaunchedEffect(segments.size, visiblePartial?.text) {
+        val totalRows = segments.size + if (visiblePartial != null) 1 else 0
+        if (totalRows > 0) {
+            listState.animateScrollToItem(totalRows - 1)
         }
     }
 
     LaunchedEffect(entity?.status) {
-        if (entity?.status == TranscriptionStatus.DONE) {
+        if (entity?.status == TranscriptionStatus.DONE && previewPartialDraft == null) {
             onFinishedNavigateToDetail(transcriptionId)
         }
     }
@@ -100,7 +111,7 @@ fun LiveRecordingScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     EditorialButton(
                         text = if (liveState.isPaused) "Retomar" else "Pausar",
@@ -125,7 +136,7 @@ fun LiveRecordingScreen(
                     EditorialButton(
                         text = if (liveState.isStopping) "Finalizando..." else "Finalizar",
                         onClick = { TranscriptionService.stopLiveRecording(context) },
-                        style = EditorialButtonStyle.OLIVE,
+                        style = EditorialButtonStyle.LIVE,
                         enabled = !liveState.isStopping,
                         modifier = Modifier.weight(1f),
                         leadingIcon = {
@@ -152,29 +163,36 @@ fun LiveRecordingScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                MonoEyebrow("AO VIVO · TELA LIGADA OU BLOQUEADA")
+                if (liveState.isPaused) {
+                    NeutralBadge(text = "PAUSADO")
+                } else {
+                    LiveBadge(
+                        text = if (liveState.isStopping) "FINALIZANDO" else "AO VIVO",
+                        showDot = !liveState.isStopping,
+                    )
+                }
                 val modelBadge = buildString {
                     append(liveState.activeModelLabel.ifBlank { entity?.modelLabel ?: "COHERE 2.0" })
                     append(" · ")
                     append((liveState.language.ifBlank { entity?.language ?: "auto" }).uppercase(Locale.US))
                 }
-                OliveBadge(text = modelBadge, showDot = !liveState.isPaused && !liveState.isStopping)
+                NeutralBadge(text = modelBadge)
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-            EditorialTitle(
-                accentWord = when {
+            Spacer(modifier = Modifier.height(12.dp))
+            PageHeader(
+                title = when {
                     liveState.isStopping -> "Finalizando"
-                    liveState.isPaused -> "Pausado"
+                    liveState.isPaused -> "Gravação pausada"
                     else -> "Gravando"
                 },
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             EditorialCard(
-                highlighted = !liveState.isPaused,
-                padding = PaddingValues(18.dp),
+                liveHighlighted = !liveState.isPaused,
+                padding = PaddingValues(16.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -183,30 +201,33 @@ fun LiveRecordingScreen(
                 ) {
                     Text(
                         text = formatDurationMs(liveState.elapsedMs),
-                        fontFamily = InstrumentSerifFamily,
-                        fontSize = 46.sp,
-                        lineHeight = 46.sp,
+                        fontFamily = SpaceGroteskFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 36.sp,
+                        lineHeight = 38.sp,
+                        letterSpacing = (-0.5).sp,
                         color = colors.foreground,
                     )
                     val statusText = when {
                         liveState.isStopping -> "FINALIZANDO ÚLTIMO TRECHO..."
-                        liveState.isProcessingUtterance -> "TRANSCREVENDO FRASE..."
+                        liveState.isProcessingUtterance -> "FECHANDO FRASE..."
+                        liveState.isUpdatingPartial -> "ATUALIZANDO RASCUNHO..."
                         liveState.isPaused -> "MICROFONE EM PAUSA"
                         else -> "ESCUTANDO MICROFONE"
                     }
                     MonoEyebrow(
                         text = statusText,
-                        color = if (liveState.isPaused) colors.mutedForeground else colors.primary,
+                        color = if (liveState.isPaused) colors.mutedForeground else colors.live,
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // Editorial minimalist waveform bars
+                // Coral-fenced live audio meter bars
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
+                        .height(44.dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -215,11 +236,11 @@ fun LiveRecordingScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height((44f * frac).dp)
-                                .clip(RoundedCornerShape(2.dp))
+                                .height((40f * frac).dp)
+                                .clip(RoundedCornerShape(999.dp))
                                 .background(
                                     if (!liveState.isPaused && frac > 0.16f) {
-                                        colors.primary
+                                        colors.live
                                     } else {
                                         colors.border
                                     },
@@ -229,51 +250,106 @@ fun LiveRecordingScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
-            MonoEyebrow("TRANSCRIÇÃO EM TEMPO REAL")
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MonoEyebrow("TRANSCRIÇÃO EM TEMPO REAL")
+                if (visiblePartial != null) {
+                    MonoEyebrow("RASCUNHO ATIVO", color = colors.mutedForeground)
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (segments.isEmpty()) {
+            if (segments.isEmpty() && visiblePartial == null) {
                 DashedEmptyState(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Fale naturalmente.",
-                        fontFamily = InstrumentSerifFamily,
-                        fontSize = 24.sp,
+                        text = "Fale naturalmente",
+                        fontFamily = SpaceGroteskFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 20.sp,
                         color = colors.foreground,
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Cada frase aparece pontuada aqui logo após uma pausa, com timestamps de 10 ms.",
-                        fontFamily = DmSansFamily,
+                        text = "Rascunhos em itálico aparecem a cada ~3 s enquanto você fala e se fixam pontuados após uma pausa curta.",
+                        fontFamily = UrbanistFamily,
                         fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
                         color = colors.mutedForeground,
+                        textAlign = TextAlign.Center,
                     )
                 }
             } else {
-                LazyColumn(
-                    state = listState,
+                EditorialCard(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 12.dp),
+                    padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                 ) {
-                    items(segments, key = { it.id }) { seg ->
-                        EditorialCard(padding = PaddingValues(14.dp)) {
-                            Text(
-                                text = "${formatDurationMs(seg.startMs)} – ${formatDurationMs(seg.endMs)}",
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 10.sp,
-                                color = colors.mutedForeground,
-                                letterSpacing = 0.8.sp,
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = seg.text,
-                                fontFamily = DmSansFamily,
-                                fontWeight = FontWeight.Normal,
-                                fontSize = 15.5.sp,
-                                lineHeight = 24.sp,
-                                color = colors.foreground,
-                            )
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                    ) {
+                        items(segments, key = { it.id }) { seg ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(
+                                    text = formatDurationMs(seg.startMs),
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 11.sp,
+                                    color = colors.mutedForeground,
+                                    modifier = Modifier
+                                        .width(50.dp)
+                                        .padding(top = 4.dp),
+                                )
+                                Text(
+                                    text = seg.text,
+                                    fontFamily = UrbanistFamily,
+                                    fontWeight = FontWeight.Normal,
+                                    fontSize = 15.5.sp,
+                                    lineHeight = 23.sp,
+                                    color = colors.foreground,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+
+                        if (visiblePartial != null) {
+                            item(key = "live_partial_${visiblePartial.chunkIndex}") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Text(
+                                        text = formatDurationMs(visiblePartial.startMs),
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                        color = colors.live,
+                                        modifier = Modifier
+                                            .width(50.dp)
+                                            .padding(top = 4.dp),
+                                    )
+                                    Text(
+                                        text = "${visiblePartial.text} …",
+                                        fontFamily = UrbanistFamily,
+                                        fontWeight = FontWeight.Normal,
+                                        fontStyle = FontStyle.Italic,
+                                        fontSize = 15.5.sp,
+                                        lineHeight = 23.sp,
+                                        color = colors.mutedForeground,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

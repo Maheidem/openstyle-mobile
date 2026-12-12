@@ -92,15 +92,25 @@ class AudioPlayerController(
     }
 
     fun cycleSpeed() {
-        val next = when (_state.value.speed) {
-            1.0f -> 1.5f
-            1.5f -> 2.0f
+        val next = when {
+            _state.value.speed < 1.1f -> 1.25f
+            _state.value.speed < 1.4f -> 1.5f
+            _state.value.speed < 1.8f -> 2.0f
             else -> 1.0f
         }
         _state.update { it.copy(speed = next) }
         val mp = player ?: return
         if (mp.isPlaying) {
             runCatching { mp.playbackParams = mp.playbackParams.setSpeed(next) }
+        }
+    }
+
+    companion object {
+        fun formatSpeed(speed: Float): String = when {
+            speed in 1.20f..1.30f -> "1.25×"
+            speed in 1.45f..1.55f -> "1.5×"
+            speed >= 1.95f -> "2×"
+            else -> "1×"
         }
     }
 

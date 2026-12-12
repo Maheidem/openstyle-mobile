@@ -32,18 +32,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.openstyle.mobile.ui.theme.DmSansFamily
-import com.openstyle.mobile.ui.theme.InstrumentSerifFamily
 import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
+import com.openstyle.mobile.ui.theme.SpaceGroteskFamily
+import com.openstyle.mobile.ui.theme.UrbanistFamily
 import java.util.Locale
 
 @Composable
@@ -57,51 +54,42 @@ fun MonoEyebrow(
         modifier = modifier,
         color = color,
         fontFamily = JetBrainsMonoFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
-        lineHeight = 13.sp,
-        letterSpacing = 1.6.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 10.5.sp,
+        lineHeight = 14.sp,
+        letterSpacing = 0.9.sp,
     )
 }
 
+/**
+ * Openstyle Mac v3.3 PageHeader: Space Grotesk Medium, single-color ink,
+ * no italic pairing, no decorative trailing period.
+ */
 @Composable
-fun EditorialTitle(
-    accentWord: String,
+fun PageHeader(
+    title: String,
     modifier: Modifier = Modifier,
-    prefix: String? = null,
     subtitle: String? = null,
 ) {
     val colors = OpenstyleTheme.colors
     Column(modifier = modifier) {
         Text(
-            text = buildAnnotatedString {
-                if (!prefix.isNullOrBlank()) {
-                    withStyle(SpanStyle(color = colors.foreground)) {
-                        append(prefix)
-                        append(" ")
-                    }
-                }
-                withStyle(SpanStyle(color = colors.primary, fontStyle = FontStyle.Italic)) {
-                    append(accentWord)
-                }
-                withStyle(SpanStyle(color = colors.foreground, fontStyle = FontStyle.Normal)) {
-                    append(".")
-                }
-            },
-            fontFamily = InstrumentSerifFamily,
-            fontWeight = FontWeight.Normal,
-            fontSize = 42.sp,
-            lineHeight = 42.sp,
-            letterSpacing = (-0.8).sp,
+            text = title,
+            color = colors.foreground,
+            fontFamily = SpaceGroteskFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 32.sp,
+            lineHeight = 36.sp,
+            letterSpacing = (-0.64).sp,
         )
         if (!subtitle.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = subtitle,
                 color = colors.mutedForeground,
-                fontFamily = DmSansFamily,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
+                fontFamily = UrbanistFamily,
+                fontSize = 13.5.sp,
+                lineHeight = 19.sp,
             )
         }
     }
@@ -111,18 +99,23 @@ fun EditorialTitle(
 fun EditorialCard(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
+    liveHighlighted: Boolean = false,
     onClick: (() -> Unit)? = null,
-    padding: PaddingValues = PaddingValues(18.dp),
+    padding: PaddingValues = PaddingValues(16.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = OpenstyleTheme.colors
-    val shape = RoundedCornerShape(14.dp)
-    val bg = if (highlighted) {
-        colors.primary.copy(alpha = 0.06f)
-    } else {
-        colors.card
+    val shape = RoundedCornerShape(10.dp)
+    val bg = when {
+        liveHighlighted -> colors.card
+        highlighted -> colors.card
+        else -> colors.card
     }
-    val borderColor = if (highlighted) colors.primary.copy(alpha = 0.45f) else colors.border
+    val borderColor = when {
+        liveHighlighted -> colors.liveBorder
+        highlighted -> colors.accentPassiveBorder
+        else -> colors.border
+    }
 
     Surface(
         modifier = modifier
@@ -151,20 +144,20 @@ fun DashedEmptyState(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(colors.card)
             .drawBehind {
                 val stroke = Stroke(
                     width = 1.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
                 )
                 drawRoundRect(
                     color = colors.border,
-                    cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
                     style = stroke,
                 )
             }
-            .padding(horizontal = 24.dp, vertical = 32.dp),
+            .padding(horizontal = 24.dp, vertical = 28.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -174,37 +167,86 @@ fun DashedEmptyState(
     }
 }
 
+/**
+ * Blue Fence badge (`--accent-passive`): active selection, active model, non-live progress.
+ * Uses Mac v3.3 5.dp mono badge geometry.
+ */
 @Composable
-fun OliveBadge(
+fun PassiveBadge(
     text: String,
     modifier: Modifier = Modifier,
     showDot: Boolean = false,
 ) {
     val colors = OpenstyleTheme.colors
+    val shape = RoundedCornerShape(5.dp)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(colors.accent)
-            .border(1.dp, colors.primary.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
-            .padding(horizontal = 9.dp, vertical = 4.dp),
+            .clip(shape)
+            .background(colors.accentPassiveBg)
+            .border(1.dp, colors.accentPassiveBorder, shape)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showDot) {
             Box(
                 modifier = Modifier
-                    .size(6.dp)
+                    .size(5.dp)
                     .clip(CircleShape)
-                    .background(colors.primary),
+                    .background(colors.accentPassiveInk),
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(5.dp))
         }
         Text(
             text = text.uppercase(Locale.getDefault()),
-            color = colors.accentForeground,
+            color = colors.accentPassiveInk,
             fontFamily = JetBrainsMonoFamily,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             fontSize = 10.sp,
-            letterSpacing = 0.8.sp,
+            letterSpacing = 0.7.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Coral Fence badge (`--live`): EXCLUSIVELY for active live recording state.
+ * Uses Mac v3.3 5.dp mono badge geometry.
+ */
+@Composable
+fun LiveBadge(
+    text: String,
+    modifier: Modifier = Modifier,
+    showDot: Boolean = true,
+) {
+    val colors = OpenstyleTheme.colors
+    val shape = RoundedCornerShape(5.dp)
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(colors.liveTint)
+            .border(1.dp, colors.liveBorder, shape)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showDot) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(colors.live),
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+        }
+        Text(
+            text = text.uppercase(Locale.getDefault()),
+            color = colors.live,
+            fontFamily = JetBrainsMonoFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 10.sp,
+            letterSpacing = 0.7.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -216,13 +258,14 @@ fun NeutralBadge(
     isDestructive: Boolean = false,
 ) {
     val colors = OpenstyleTheme.colors
-    val bg = if (isDestructive) colors.destructive.copy(alpha = 0.14f) else colors.secondary
+    val shape = RoundedCornerShape(5.dp)
+    val bg = if (isDestructive) colors.destructive.copy(alpha = 0.12f) else colors.secondary
     val fg = if (isDestructive) colors.destructive else colors.mutedForeground
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(shape)
             .background(bg)
-            .padding(horizontal = 9.dp, vertical = 4.dp),
+            .padding(horizontal = 7.dp, vertical = 3.dp),
     ) {
         Text(
             text = text.uppercase(Locale.getDefault()),
@@ -230,7 +273,9 @@ fun NeutralBadge(
             fontFamily = JetBrainsMonoFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 10.sp,
-            letterSpacing = 0.8.sp,
+            letterSpacing = 0.6.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -248,7 +293,7 @@ fun FiveDotMeter(
                 modifier = Modifier
                     .size(dotSize)
                     .clip(CircleShape)
-                    .background(if (i <= filled) colors.primary else colors.border),
+                    .background(if (i <= filled) colors.foreground else colors.border),
             )
         }
     }
@@ -258,6 +303,7 @@ fun FiveDotMeter(
 fun EditorialProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
+    isLive: Boolean = false,
 ) {
     val colors = OpenstyleTheme.colors
     val clamped = progress.coerceIn(0f, 1f)
@@ -266,22 +312,23 @@ fun EditorialProgressBar(
             .fillMaxWidth()
             .height(4.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(colors.muted),
+            .background(colors.secondary),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(clamped)
                 .height(4.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(colors.primary),
+                .background(if (isLive) colors.live else colors.accentPassiveInk),
         )
     }
 }
 
 enum class EditorialButtonStyle {
-    INK,
-    OLIVE,
+    PRIMARY,
+    SECONDARY,
     OUTLINE,
+    LIVE,
     DESTRUCTIVE_OUTLINE,
 }
 
@@ -290,18 +337,22 @@ fun EditorialButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    style: EditorialButtonStyle = EditorialButtonStyle.INK,
+    style: EditorialButtonStyle = EditorialButtonStyle.PRIMARY,
     enabled: Boolean = true,
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val colors = OpenstyleTheme.colors
-    val shape = RoundedCornerShape(8.dp)
-    val contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+    val shape = RoundedCornerShape(999.dp)
+    val contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp)
 
     when (style) {
-        EditorialButtonStyle.INK, EditorialButtonStyle.OLIVE -> {
-            val container = if (style == EditorialButtonStyle.INK) colors.foreground else colors.primary
-            val content = if (style == EditorialButtonStyle.INK) colors.background else colors.primaryForeground
+        EditorialButtonStyle.PRIMARY, EditorialButtonStyle.SECONDARY, EditorialButtonStyle.LIVE -> {
+            val (container, content) = when (style) {
+                EditorialButtonStyle.PRIMARY -> colors.primary to colors.primaryForeground
+                EditorialButtonStyle.SECONDARY -> colors.secondary to colors.foreground
+                EditorialButtonStyle.LIVE -> colors.live to colors.liveForeground
+                else -> colors.primary to colors.primaryForeground
+            }
             Button(
                 onClick = onClick,
                 modifier = modifier,
@@ -312,7 +363,7 @@ fun EditorialButton(
                 colors = ButtonDefaults.buttonColors(
                     containerColor = container,
                     contentColor = content,
-                    disabledContainerColor = colors.muted,
+                    disabledContainerColor = colors.secondary,
                     disabledContentColor = colors.mutedForeground,
                 ),
             ) {
@@ -322,16 +373,22 @@ fun EditorialButton(
                 }
                 Text(
                     text = text,
-                    fontFamily = DmSansFamily,
-                    fontWeight = FontWeight.Medium,
+                    fontFamily = UrbanistFamily,
+                    fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
 
         EditorialButtonStyle.OUTLINE, EditorialButtonStyle.DESTRUCTIVE_OUTLINE -> {
             val fg = if (style == EditorialButtonStyle.DESTRUCTIVE_OUTLINE) colors.destructive else colors.foreground
-            val br = if (style == EditorialButtonStyle.DESTRUCTIVE_OUTLINE) colors.destructive.copy(alpha = 0.5f) else colors.border
+            val br = if (style == EditorialButtonStyle.DESTRUCTIVE_OUTLINE) {
+                colors.destructive.copy(alpha = 0.45f)
+            } else {
+                colors.border
+            }
             OutlinedButton(
                 onClick = onClick,
                 modifier = modifier,
@@ -351,9 +408,60 @@ fun EditorialButton(
                 }
                 Text(
                     text = text,
-                    fontFamily = DmSansFamily,
-                    fontWeight = FontWeight.Medium,
+                    fontFamily = UrbanistFamily,
+                    fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Openstyle Mac v3.3 pill-track segmented control (`999.dp` track in `secondary`
+ * with `foreground`/`background` active pill).
+ */
+@Composable
+fun <T> SegmentedControl(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    monoLabels: Boolean = false,
+) {
+    val colors = OpenstyleTheme.colors
+    val trackShape = RoundedCornerShape(999.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(trackShape)
+            .background(colors.secondary)
+            .border(1.dp, colors.border, trackShape)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        options.forEach { (value, label) ->
+            val isSelected = value == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(trackShape)
+                    .background(if (isSelected) colors.foreground else Color.Transparent)
+                    .clickable { onSelect(value) }
+                    .padding(vertical = 8.dp, horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    color = if (isSelected) colors.background else colors.mutedForeground,
+                    fontFamily = if (monoLabels) JetBrainsMonoFamily else UrbanistFamily,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = if (monoLabels) 11.sp else 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
