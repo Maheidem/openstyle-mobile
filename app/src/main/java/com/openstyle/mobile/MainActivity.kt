@@ -1,487 +1,385 @@
 package com.openstyle.mobile
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.openstyle.mobile.data.db.TranscriptionSource
+import com.openstyle.mobile.data.db.TranscriptionStatus
+import com.openstyle.mobile.data.prefs.ThemeMode
+import com.openstyle.mobile.data.prefs.UserSettings
+import com.openstyle.mobile.model.ModelCatalog
+import com.openstyle.mobile.service.TranscriptionService
+import com.openstyle.mobile.ui.screens.detail.TranscriptDetailScreen
+import com.openstyle.mobile.ui.screens.library.LibraryScreen
+import com.openstyle.mobile.ui.screens.models.ModelsSettingsScreen
+import com.openstyle.mobile.ui.screens.record.LiveRecordingScreen
+import com.openstyle.mobile.ui.theme.OpenstyleTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
-    private val assetsState = mutableStateOf<DiscoveredAssets?>(null)
-    private val selectedModelState = mutableStateOf<File?>(null)
-    private val selectedAudioState = mutableStateOf<File?>(null)
-    private val selectedLangState = mutableStateOf("pt")
-    private val cleanStyleState = mutableStateOf(true)
-    private val threadsState = mutableIntStateOf(4)
-    private val wordTimestampsState = mutableStateOf(true)
-    private val vadGateState = mutableStateOf(true)
+    private val pendingNavigationRoute = mutableStateOf<String?>(null)
+    private val pendingSeekMs = mutableLongStateOf(-1L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val container = (application as OpenstyleApp).container
 
-        val initialAssets = BenchmarkRunner.discoverAssets(this)
-        assetsState.value = initialAssets
-        selectedModelState.value = initialAssets.asrModels.firstOrNull()
-        selectedAudioState.value = initialAssets.audioFiles.firstOrNull()
+        handleIncomingIntent(intent, container)
 
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    val liveState by BenchmarkService.state.collectAsState()
-                    LaunchedEffect(liveState.isRunning) {
-                        if (liveState.isRunning) {
-                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        } else {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val settings by container.preferences.settingsFlow.collectAsState(
+                initial = UserSettings(container.recommendedModelId),
+            )
+
+            OpenstyleTheme(themeMode = settings.themeMode) {
+                val navController = rememberNavController()
+                val routeTarget by pendingNavigationRoute
+
+                LaunchedEffect(routeTarget) {
+                    val target = routeTarget ?: return@LaunchedEffect
+                    pendingNavigationRoute.value = null
+                    if (target == "library") {
+                        navController.popBackStack("library", inclusive = false)
+                    } else {
+                        navController.navigate(target) {
+                            launchSingleTop = true
                         }
                     }
+                }
 
-                    val assets = assetsState.value ?: initialAssets
-                    Phase0BenchmarkScreen(
-                        assets = assets,
-                        selectedModel = selectedModelState.value,
-                        selectedAudio = selectedAudioState.value,
-                        selectedLanguage = selectedLangState.value,
-                        cleanStyle = cleanStyleState.value,
-                        threads = threadsState.intValue,
-                        wordTimestamps = wordTimestampsState.value,
-                        vadGate = vadGateState.value,
-                        liveState = liveState,
-                        onSelectModel = { selectedModelState.value = it },
-                        onSelectAudio = { selectedAudioState.value = it },
-                        onSelectLang = { selectedLangState.value = it },
-                        onToggleClean = { cleanStyleState.value = it },
-                        onSelectThreads = { threadsState.intValue = it },
-                        onToggleTimestamps = { wordTimestampsState.value = it },
-                        onToggleVad = { vadGateState.value = it },
-                        onRefresh = {
-                            val refreshed = BenchmarkRunner.discoverAssets(this)
-                            assetsState.value = refreshed
-                            selectedModelState.value = selectedModelState.value
-                                ?.takeIf { it.exists() } ?: refreshed.asrModels.firstOrNull()
-                            selectedAudioState.value = selectedAudioState.value
-                                ?.takeIf { it.exists() } ?: refreshed.audioFiles.firstOrNull()
-                        },
-                        onRun = { model, audio ->
-                            BenchmarkService.start(
-                                context = this,
-                                modelName = model.name,
-                                audioName = audio.name,
-                                language = selectedLangState.value,
-                                cleanStyle = cleanStyleState.value,
-                                threads = threadsState.intValue,
-                                wordTimestamps = wordTimestampsState.value,
-                                vadGate = vadGateState.value,
-                            )
-                        },
-                    )
+                val openDocLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument(),
+                ) { uri ->
+                    if (uri != null) {
+                        importContentUri(
+                            uri = uri,
+                            source = TranscriptionSource.IMPORT,
+                            container = container,
+                        )
+                    }
+                }
+
+                val micPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions(),
+                ) { grants ->
+                    val micOk = grants[Manifest.permission.RECORD_AUDIO] == true ||
+                        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    if (micOk) {
+                        startLiveSession(container)
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = "library",
+                ) {
+                    composable("library") {
+                        LibraryScreen(
+                            container = container,
+                            onStartRecord = {
+                                val hasMic = ContextCompat.checkSelfPermission(
+                                    this@MainActivity,
+                                    Manifest.permission.RECORD_AUDIO,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMic) {
+                                    startLiveSession(container)
+                                } else {
+                                    val perms = buildList {
+                                        add(Manifest.permission.RECORD_AUDIO)
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            add(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    }.toTypedArray()
+                                    micPermissionLauncher.launch(perms)
+                                }
+                            },
+                            onImportAudio = {
+                                openDocLauncher.launch(arrayOf("audio/*", "application/ogg", "application/opus"))
+                            },
+                            onOpenDetail = { id ->
+                                pendingSeekMs.longValue = -1L
+                                navController.navigate("detail/$id")
+                            },
+                            onOpenModels = {
+                                navController.navigate("models")
+                            },
+                        )
+                    }
+
+                    composable(
+                        route = "record/{id}",
+                        arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                    ) { entry ->
+                        val id = entry.arguments?.getString("id") ?: return@composable
+                        LiveRecordingScreen(
+                            container = container,
+                            transcriptionId = id,
+                            onFinishedNavigateToDetail = { finishedId ->
+                                navController.navigate("detail/$finishedId") {
+                                    popUpTo("library") { inclusive = false }
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
+                    }
+
+                    composable(
+                        route = "detail/{id}",
+                        arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                    ) { entry ->
+                        val id = entry.arguments?.getString("id") ?: return@composable
+                        TranscriptDetailScreen(
+                            container = container,
+                            transcriptionId = id,
+                            initialSeekMs = pendingSeekMs.longValue,
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navController.navigate("library")
+                                }
+                            },
+                        )
+                    }
+
+                    composable("models") {
+                        ModelsSettingsScreen(
+                            container = container,
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navController.navigate("library")
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
-
-        handleBenchIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleBenchIntent(intent)
+        val container = (application as OpenstyleApp).container
+        handleIncomingIntent(intent, container)
     }
 
-    private fun handleBenchIntent(intent: Intent?) {
-        val modelName = intent?.getStringExtra(BenchmarkService.EXTRA_MODEL)
-            ?.takeIf { it.isNotBlank() } ?: return
-        val audioName = intent.getStringExtra(BenchmarkService.EXTRA_AUDIO)
-            ?.takeIf { it.isNotBlank() } ?: return
-        val refreshed = BenchmarkRunner.discoverAssets(this)
-        assetsState.value = refreshed
-        selectedModelState.value = refreshed.asrModels.firstOrNull { it.name == modelName }
-            ?: File(refreshed.modelsDir, modelName)
-        selectedAudioState.value = refreshed.audioFiles.firstOrNull { it.name == audioName }
-            ?: File(refreshed.audioDir, audioName)
+    private fun handleIncomingIntent(intent: Intent?, container: AppContainer) {
+        if (intent == null) return
 
-        val language = intent.getStringExtra(BenchmarkService.EXTRA_LANG) ?: "pt"
-        val clean = (intent.getStringExtra(BenchmarkService.EXTRA_STYLE) ?: "clean") != "verbatim"
-        val threads = intent.getIntExtra(BenchmarkService.EXTRA_THREADS, 4)
-        val timestamps = intent.getBooleanExtra(BenchmarkService.EXTRA_TIMESTAMPS, true)
-        val vad = intent.getBooleanExtra(BenchmarkService.EXTRA_VAD, true)
-        val outName = intent.getStringExtra(BenchmarkService.EXTRA_OUT)
-
-        selectedLangState.value = language
-        cleanStyleState.value = clean
-        threadsState.intValue = threads
-        wordTimestampsState.value = timestamps
-        vadGateState.value = vad
-
-        BenchmarkService.start(
-            context = this,
-            modelName = modelName,
-            audioName = audioName,
-            language = language,
-            cleanStyle = clean,
-            threads = threads,
-            wordTimestamps = timestamps,
-            vadGate = vad,
-            outFileName = outName,
-        )
-    }
-}
-
-@Composable
-private fun Phase0BenchmarkScreen(
-    assets: DiscoveredAssets,
-    selectedModel: File?,
-    selectedAudio: File?,
-    selectedLanguage: String,
-    cleanStyle: Boolean,
-    threads: Int,
-    wordTimestamps: Boolean,
-    vadGate: Boolean,
-    liveState: BenchmarkLiveState,
-    onSelectModel: (File) -> Unit,
-    onSelectAudio: (File) -> Unit,
-    onSelectLang: (String) -> Unit,
-    onToggleClean: (Boolean) -> Unit,
-    onSelectThreads: (Int) -> Unit,
-    onToggleTimestamps: (Boolean) -> Unit,
-    onToggleVad: (Boolean) -> Unit,
-    onRefresh: () -> Unit,
-    onRun: (File, File) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val libVersion = remember {
-        try {
-            EngineHolder.engine.libraryVersion()
-        } catch (t: Throwable) {
-            "JNI load error: ${t.message}"
-        }
-    }
-    var showWords by remember { mutableStateOf(false) }
-
-    Scaffold { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = "Openstyle Mobile — Phase 0 Benchmark",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = "Engine: transcribe.cpp $libVersion",
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = onRefresh,
-                    enabled = !liveState.isRunning,
-                ) {
-                    Text("Refresh Assets")
-                }
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            EngineHolder.engine.unloadAsr()
-                            EngineHolder.engine.unloadVad()
-                            BenchmarkService.setStatus("Models unloaded from RAM")
-                        }
-                    },
-                    enabled = !liveState.isRunning,
-                ) {
-                    Text("Unload RAM")
-                }
-            }
-
-            Card(colors = CardDefaults.cardColors()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("ASR Model (GGUF in files/models)", fontWeight = FontWeight.SemiBold)
-                    if (assets.asrModels.isEmpty()) {
-                        Text(
-                            "No GGUF models found in ${assets.modelsDir.absolutePath}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    } else {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            assets.asrModels.forEach { file ->
-                                FilterChip(
-                                    selected = selectedModel == file,
-                                    onClick = { if (!liveState.isRunning) onSelectModel(file) },
-                                    label = { Text(file.name) },
-                                )
-                            }
-                        }
-                    }
-
-                    Text(
-                        text = "Silero VAD: ${assets.vadModel?.name ?: "Not found (energy gate only)"}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-
-                    HorizontalDivider()
-
-                    Text("Audio (16 kHz WAV in files/bench_audio)", fontWeight = FontWeight.SemiBold)
-                    if (assets.audioFiles.isEmpty()) {
-                        Text(
-                            "No WAV files found in ${assets.audioDir.absolutePath}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    } else {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            assets.audioFiles.forEach { file ->
-                                FilterChip(
-                                    selected = selectedAudio == file,
-                                    onClick = { if (!liveState.isRunning) onSelectAudio(file) },
-                                    label = { Text(file.name) },
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider()
-
-                    Text("Language / Threads", fontWeight = FontWeight.SemiBold)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf("pt", "en", "auto").forEach { lang ->
-                            FilterChip(
-                                selected = selectedLanguage == lang,
-                                onClick = { if (!liveState.isRunning) onSelectLang(lang) },
-                                label = { Text(lang.uppercase(Locale.US)) },
-                            )
-                        }
-                        listOf(2, 4, 6).forEach { t ->
-                            FilterChip(
-                                selected = threads == t,
-                                onClick = { if (!liveState.isRunning) onSelectThreads(t) },
-                                label = { Text("${t}T") },
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Clean style (vs verbatim)")
-                        Switch(
-                            checked = cleanStyle,
-                            onCheckedChange = { if (!liveState.isRunning) onToggleClean(it) },
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Native 10 ms Word Timestamps")
-                        Switch(
-                            checked = wordTimestamps,
-                            onCheckedChange = { if (!liveState.isRunning) onToggleTimestamps(it) },
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Silero VAD v6.2 Pre-ASR Gate")
-                        Switch(
-                            checked = vadGate,
-                            onCheckedChange = { if (!liveState.isRunning) onToggleVad(it) },
-                        )
-                    }
-
-                    Button(
-                        onClick = {
-                            if (selectedModel != null && selectedAudio != null) {
-                                onRun(selectedModel, selectedAudio)
-                            }
-                        },
-                        enabled = !liveState.isRunning && selectedModel != null && selectedAudio != null,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(if (liveState.isRunning) "Running (ForegroundService)..." else "Run Benchmark")
-                    }
-                }
-            }
-
-            Text(
-                text = "Status: ${liveState.statusText}",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-            )
-
-            liveState.errorText?.let { err ->
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                    ),
-                ) {
-                    SelectionContainer {
-                        Text(
-                            text = err,
-                            modifier = Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
-
-            liveState.lastResult?.let { res ->
-                val s = res.summary
-                val m = res.memory
-                Card {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text("Benchmark Metrics", fontWeight = FontWeight.Bold)
-                        Text(
-                            text = String.format(
-                                Locale.US,
-                                "Arch: %s / %s (%s)\n" +
-                                    "Audio: %.2f s | Load: %d ms | Tx Wall: %d ms | RTF: %.3fx\n" +
-                                    "Chunks: %d total (%d ok, %d vadSkip, %d silSkip)\n" +
-                                    "RAM Total PSS: %.1f MB | Native PSS: %.1f MB | VmHWM: %.1f MB\n" +
-                                    "Words: %d | Report: %s",
-                                s.modelInfo.arch,
-                                s.modelInfo.variant,
-                                s.modelInfo.backend,
-                                s.audioDurationMs / 1000.0,
-                                s.modelLoadWallMs,
-                                s.transcriptionWallMs,
-                                s.rtf,
-                                s.totalSegments,
-                                s.transcribedSegments,
-                                s.vadSkippedSegments,
-                                s.silenceSkippedSegments,
-                                m.totalPssKb / 1024.0,
-                                m.nativePssKb / 1024.0,
-                                m.vmHwmKb / 1024.0,
-                                s.words.size,
-                                res.jsonReportFile.name,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
-
-                        HorizontalDivider()
-                        Text("Transcript", fontWeight = FontWeight.SemiBold)
-                        SelectionContainer {
-                            Text(
-                                text = s.fullText.ifEmpty { "(empty)" },
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-
-                        HorizontalDivider()
-                        Text("Chunks (${s.chunks.size})", fontWeight = FontWeight.SemiBold)
-                        s.chunks.forEach { c ->
-                            Text(
-                                text = String.format(
-                                    Locale.US,
-                                    "#%d [%.2f-%.2fs] %s (%d ms, enc=%.0f dec=%.0f): %s",
-                                    c.index,
-                                    c.startMs / 1000.0,
-                                    c.endMs / 1000.0,
-                                    c.status.name,
-                                    c.wallMs,
-                                    c.encodeMs,
-                                    c.decodeMs,
-                                    c.skippedReason ?: c.text.take(120),
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                        }
-
-                        if (s.words.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            OutlinedButton(onClick = { showWords = !showWords }) {
-                                Text(if (showWords) "Hide Word Timestamps" else "Show Word Timestamps (${s.words.size})")
-                            }
-                            if (showWords) {
-                                SelectionContainer {
-                                    Text(
-                                        text = s.words.take(120).joinToString("\n") { w ->
-                                            "[${w.t0Ms}..${w.t1Ms} ms] ${w.text}"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+        intent.getStringExtra(EXTRA_THEME)?.let { themeWire ->
+            lifecycleScope.launch {
+                container.preferences.setThemeMode(ThemeMode.fromWire(themeWire))
             }
         }
+
+        val seekExtra = intent.getLongExtra(EXTRA_SEEK_MS, -1L)
+        if (seekExtra >= 0L) {
+            pendingSeekMs.longValue = seekExtra
+        }
+
+        // Standard Android Share Sheet (WhatsApp, Telegram, Files, Voice Recorder)
+        if (intent.action == Intent.ACTION_SEND) {
+            val sharedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            } ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+
+            if (sharedUri != null) {
+                importContentUri(
+                    uri = sharedUri,
+                    source = TranscriptionSource.SHARE,
+                    container = container,
+                )
+                return
+            }
+        }
+
+        // Local file import hook (used by deterministic E2E verification)
+        val localImportPath = intent.getStringExtra(EXTRA_IMPORT_PATH)?.takeIf { it.isNotBlank() }
+        if (localImportPath != null) {
+            val source = intent.getStringExtra(EXTRA_SOURCE) ?: TranscriptionSource.IMPORT
+            val customTitle = intent.getStringExtra(EXTRA_TITLE)
+            importLocalFile(
+                sourceFile = File(localImportPath),
+                source = source,
+                customTitle = customTitle,
+                container = container,
+            )
+            return
+        }
+
+        // Start live recording directly (used by E2E verification after RECORD_AUDIO grant)
+        if (intent.getBooleanExtra(EXTRA_START_LIVE, false)) {
+            val hasMic = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasMic) {
+                startLiveSession(container)
+                return
+            }
+        }
+
+        // Direct route navigation (notifications & verification)
+        intent.getStringExtra(EXTRA_ROUTE)?.takeIf { it.isNotBlank() }?.let { route ->
+            pendingNavigationRoute.value = route
+        }
+    }
+
+    private fun startLiveSession(container: AppContainer) {
+        lifecycleScope.launch {
+            val existingLive = container.liveRecorder.state.value
+            if (existingLive.isRecording && existingLive.transcriptionId != null) {
+                pendingNavigationRoute.value = "record/${existingLive.transcriptionId}"
+                return@launch
+            }
+            val settings = container.preferences.settingsFlow.first()
+            val modelSpec = ModelCatalog.findById(settings.activeModelId)
+                ?: container.modelDownloader.installedAsrModels().firstOrNull()
+            val fmt = SimpleDateFormat("dd MMM · HH:mm", Locale("pt", "BR"))
+            val entity = container.repository.create(
+                title = "Gravação · ${fmt.format(Date())}",
+                source = TranscriptionSource.LIVE,
+                status = TranscriptionStatus.RECORDING,
+                modelId = modelSpec?.id ?: settings.activeModelId,
+                modelLabel = modelSpec?.shortLabel ?: "COHERE 2.0",
+                language = settings.language,
+                cleanStyle = settings.cleanStyle,
+            )
+            TranscriptionService.startLiveRecording(this@MainActivity, entity.id)
+            pendingNavigationRoute.value = "record/${entity.id}"
+        }
+    }
+
+    private fun importContentUri(uri: Uri, source: String, container: AppContainer) {
+        lifecycleScope.launch {
+            val id = UUID.randomUUID().toString()
+            val displayName = queryDisplayName(uri)
+            val ext = displayName?.substringAfterLast('.', "")?.takeIf { it.length in 1..6 } ?: "bin"
+            val destRaw = File(container.incomingDir.apply { mkdirs() }, "$id.$ext")
+
+            val copied = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(destRaw).use { output ->
+                            input.copyTo(output, 64 * 1024)
+                        }
+                    } ?: error("Não foi possível abrir o arquivo compartilhado.")
+                }.isSuccess
+            }
+            if (!copied) return@launch
+
+            val title = buildDefaultTitle(displayName, source)
+            val settings = container.preferences.settingsFlow.first()
+            val modelSpec = ModelCatalog.findById(settings.activeModelId)
+                ?: container.modelDownloader.installedAsrModels().firstOrNull()
+            container.repository.create(
+                id = id,
+                title = title,
+                source = source,
+                status = TranscriptionStatus.QUEUED,
+                modelId = modelSpec?.id ?: settings.activeModelId,
+                modelLabel = modelSpec?.shortLabel ?: "COHERE 2.0",
+                language = settings.language,
+                cleanStyle = settings.cleanStyle,
+            )
+            TranscriptionService.enqueueImportJob(this@MainActivity, id, destRaw.absolutePath)
+            pendingSeekMs.longValue = -1L
+            pendingNavigationRoute.value = "detail/$id"
+        }
+    }
+
+    private fun importLocalFile(
+        sourceFile: File,
+        source: String,
+        customTitle: String?,
+        container: AppContainer,
+    ) {
+        if (!sourceFile.exists()) return
+        lifecycleScope.launch {
+            val id = UUID.randomUUID().toString()
+            val ext = sourceFile.extension.ifBlank { "bin" }
+            val destRaw = File(container.incomingDir.apply { mkdirs() }, "$id.$ext")
+            withContext(Dispatchers.IO) {
+                sourceFile.copyTo(destRaw, overwrite = true)
+            }
+            val title = customTitle?.takeIf { it.isNotBlank() } ?: buildDefaultTitle(sourceFile.name, source)
+            val settings = container.preferences.settingsFlow.first()
+            val modelSpec = ModelCatalog.findById(settings.activeModelId)
+                ?: container.modelDownloader.installedAsrModels().firstOrNull()
+            container.repository.create(
+                id = id,
+                title = title,
+                source = source,
+                status = TranscriptionStatus.QUEUED,
+                modelId = modelSpec?.id ?: settings.activeModelId,
+                modelLabel = modelSpec?.shortLabel ?: "COHERE 2.0",
+                language = settings.language,
+                cleanStyle = settings.cleanStyle,
+            )
+            TranscriptionService.enqueueImportJob(this@MainActivity, id, destRaw.absolutePath)
+            pendingSeekMs.longValue = -1L
+            pendingNavigationRoute.value = "detail/$id"
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment
+    }
+
+    private fun buildDefaultTitle(fileName: String?, source: String): String {
+        val cleanName = fileName?.substringBeforeLast('.')?.replace('_', ' ')?.trim()
+        if (!cleanName.isNullOrBlank() && !cleanName.startsWith("PTT-", ignoreCase = true)) {
+            return cleanName
+        }
+        val fmt = SimpleDateFormat("HH:mm", Locale("pt", "BR"))
+        val prefix = if (source == TranscriptionSource.SHARE) "Áudio do WhatsApp" else "Áudio importado"
+        return "$prefix · ${fmt.format(Date())}"
+    }
+
+    companion object {
+        const val EXTRA_ROUTE = "openstyle.EXTRA_ROUTE"
+        const val EXTRA_THEME = "openstyle.EXTRA_THEME"
+        const val EXTRA_IMPORT_PATH = "openstyle.EXTRA_IMPORT_PATH"
+        const val EXTRA_SOURCE = "openstyle.EXTRA_SOURCE"
+        const val EXTRA_TITLE = "openstyle.EXTRA_TITLE"
+        const val EXTRA_SEEK_MS = "openstyle.EXTRA_SEEK_MS"
+        const val EXTRA_START_LIVE = "openstyle.EXTRA_START_LIVE"
     }
 }

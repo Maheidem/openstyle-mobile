@@ -1,5 +1,7 @@
 package com.openstyle.mobile.asr
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import kotlin.math.min
 
@@ -28,13 +30,17 @@ object ChunkedTranscriber {
         vadGateEnabled: Boolean,
         threads: Int,
         onProgress: ((String) -> Unit)? = null,
+        onSegmentsPlanned: (suspend (totalSegments: Int, durationMs: Long) -> Unit)? = null,
+        onChunkCompleted: (suspend (chunk: ChunkTranscript, completedChunks: Int, totalChunks: Int, accumulatedText: String) -> Unit)? = null,
     ): TranscriptionSummary {
         val totalStartNs = System.nanoTime()
+        currentCoroutineContext().ensureActive()
 
-        onProgress?.invoke("Loading ${modelFile.name} ($threads threads)...")
+        onProgress?.invoke("Carregando ${modelFile.name}...")
         val (modelInfo, loadWallMs) = engine.ensureAsrLoaded(modelFile, threads)
+        currentCoroutineContext().ensureActive()
 
-        onProgress?.invoke("Scanning WAV & RMS envelope...")
+        onProgress?.invoke("Analisando áudio...")
         val segStartNs = System.nanoTime()
         val wavInfo = WavReader.parseHeader(audioFile)
         val durationMs = wavInfo.durationMs
@@ -43,7 +49,7 @@ object ChunkedTranscriber {
         var segments = AudioSegmenter.segmentFromRmsDb(rmsDb, durationMs)
 
         val vadSpans = if (vadGateEnabled && vadFile != null && vadFile.exists()) {
-            onProgress?.invoke("Running Silero VAD v6.2 gate...")
+            onProgress?.invoke("Executando Silero VAD v6.2...")
             engine.ensureVadLoaded(vadFile, nThreads = 1)
             detectSpeechSpansWindowed(engine, audioFile, wavInfo)
         } else {
@@ -58,6 +64,7 @@ object ChunkedTranscriber {
             segments = AudioSegmenter.attachSpeechSpans(segments, vadSpans)
         }
         val segmentationWallMs = (System.nanoTime() - segStartNs) / 1_000_000L
+        onSegmentsPlanned?.invoke(segments.size, durationMs)
 
         val txStartNs = System.nanoTime()
         val chunkResults = ArrayList<ChunkTranscript>(segments.size)
@@ -70,40 +77,41 @@ object ChunkedTranscriber {
         var transcribedCount = 0
 
         for ((idx, seg) in segments.withIndex()) {
+            currentCoroutineContext().ensureActive()
             val spans = seg.speechSpans
             if (spans != null && spans.isEmpty()) {
                 vadSkipped++
-                chunkResults.add(
-                    ChunkTranscript(
-                        index = idx,
-                        startMs = seg.startMs,
-                        endMs = seg.endMs,
-                        status = ChunkStatus.EMPTY,
-                        text = "",
-                        words = emptyList(),
-                        skippedReason = "vad_no_speech",
-                    ),
+                val skippedChunk = ChunkTranscript(
+                    index = idx,
+                    startMs = seg.startMs,
+                    endMs = seg.endMs,
+                    status = ChunkStatus.EMPTY,
+                    text = "",
+                    words = emptyList(),
+                    skippedReason = "vad_no_speech",
                 )
+                chunkResults.add(skippedChunk)
+                onChunkCompleted?.invoke(skippedChunk, idx + 1, segments.size, joinedTexts.joinToString("\n\n"))
                 continue
             }
 
             if (seg.voicedMs != null && seg.voicedMs < AudioSegmenter.MIN_VOICED_MS) {
                 silenceSkipped++
-                chunkResults.add(
-                    ChunkTranscript(
-                        index = idx,
-                        startMs = seg.startMs,
-                        endMs = seg.endMs,
-                        status = ChunkStatus.EMPTY,
-                        text = "",
-                        words = emptyList(),
-                        skippedReason = "low_voiced_ms(${seg.voicedMs})",
-                    ),
+                val skippedChunk = ChunkTranscript(
+                    index = idx,
+                    startMs = seg.startMs,
+                    endMs = seg.endMs,
+                    status = ChunkStatus.EMPTY,
+                    text = "",
+                    words = emptyList(),
+                    skippedReason = "low_voiced_ms(${seg.voicedMs})",
                 )
+                chunkResults.add(skippedChunk)
+                onChunkCompleted?.invoke(skippedChunk, idx + 1, segments.size, joinedTexts.joinToString("\n\n"))
                 continue
             }
 
-            onProgress?.invoke("Transcribing chunk ${idx + 1} / ${segments.size} (${seg.durationMs / 1000.0}s)...")
+            onProgress?.invoke("Transcrevendo trecho ${idx + 1} de ${segments.size}...")
             val pcm = WavReader.readSliceAsFloat(audioFile, wavInfo, seg.startMs, seg.endMs)
             if (pcm.size < 320) {
                 chunkResults.add(
@@ -165,21 +173,21 @@ object ChunkedTranscriber {
             allWords.addAll(globalWords)
             joinedTexts.add(cleanedText)
 
-            chunkResults.add(
-                ChunkTranscript(
-                    index = idx,
-                    startMs = seg.startMs,
-                    endMs = seg.endMs,
-                    status = ChunkStatus.OK,
-                    text = cleanedText,
-                    words = globalWords,
-                    melMs = res.melMs,
-                    encodeMs = res.encodeMs,
-                    decodeMs = res.decodeMs,
-                    wallMs = chunkWallMs,
-                    truncated = res.truncated,
-                ),
+            val okChunk = ChunkTranscript(
+                index = idx,
+                startMs = seg.startMs,
+                endMs = seg.endMs,
+                status = ChunkStatus.OK,
+                text = cleanedText,
+                words = globalWords,
+                melMs = res.melMs,
+                encodeMs = res.encodeMs,
+                decodeMs = res.decodeMs,
+                wallMs = chunkWallMs,
+                truncated = res.truncated,
             )
+            chunkResults.add(okChunk)
+            onChunkCompleted?.invoke(okChunk, idx + 1, segments.size, joinedTexts.joinToString("\n\n"))
         }
 
         val transcriptionWallMs = (System.nanoTime() - txStartNs) / 1_000_000L
@@ -222,6 +230,7 @@ object ChunkedTranscriber {
         val spans = mutableListOf<SpeechSpan>()
         var offsetMs = 0L
         while (offsetMs < totalMs) {
+            currentCoroutineContext().ensureActive()
             val endMs = min(totalMs, offsetMs + VAD_WINDOW_MS)
             val slice = WavReader.readSliceAsFloat(audioFile, wavInfo, offsetMs, endMs)
             if (slice.isNotEmpty()) {

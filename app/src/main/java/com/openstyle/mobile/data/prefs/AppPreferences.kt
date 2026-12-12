@@ -1,0 +1,84 @@
+package com.openstyle.mobile.data.prefs
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.openstyle.mobile.model.ModelCatalog
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+enum class ThemeMode(val wireValue: String, val label: String) {
+    LIGHT("light", "Papel Claro"),
+    DARK("dark", "Escuro"),
+    SYSTEM("system", "Sistema");
+
+    companion object {
+        fun fromWire(value: String?): ThemeMode =
+            entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: LIGHT
+    }
+}
+
+data class UserSettings(
+    val activeModelId: String,
+    val language: String = "auto",
+    val cleanStyle: Boolean = true,
+    val threads: Int = 4,
+    val keepAudioFiles: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
+)
+
+private val Context.openstyleDataStore: DataStore<Preferences> by preferencesDataStore(name = "openstyle_prefs")
+
+class AppPreferences(
+    private val context: Context,
+    private val defaultModelId: String = ModelCatalog.ID_COHERE_Q8_0,
+) {
+    private object Keys {
+        val ACTIVE_MODEL_ID = stringPreferencesKey("active_model_id")
+        val LANGUAGE = stringPreferencesKey("language")
+        val CLEAN_STYLE = booleanPreferencesKey("clean_style")
+        val THREADS = intPreferencesKey("threads")
+        val KEEP_AUDIO = booleanPreferencesKey("keep_audio_files")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+    }
+
+    val settingsFlow: Flow<UserSettings> = context.openstyleDataStore.data.map { prefs ->
+        UserSettings(
+            activeModelId = prefs[Keys.ACTIVE_MODEL_ID] ?: defaultModelId,
+            language = prefs[Keys.LANGUAGE] ?: "auto",
+            cleanStyle = prefs[Keys.CLEAN_STYLE] ?: true,
+            threads = (prefs[Keys.THREADS] ?: 4).coerceIn(2, 6),
+            keepAudioFiles = prefs[Keys.KEEP_AUDIO] ?: true,
+            themeMode = ThemeMode.fromWire(prefs[Keys.THEME_MODE]),
+        )
+    }
+
+    suspend fun setActiveModelId(modelId: String) {
+        context.openstyleDataStore.edit { it[Keys.ACTIVE_MODEL_ID] = modelId }
+    }
+
+    suspend fun setLanguage(language: String) {
+        context.openstyleDataStore.edit { it[Keys.LANGUAGE] = language }
+    }
+
+    suspend fun setCleanStyle(clean: Boolean) {
+        context.openstyleDataStore.edit { it[Keys.CLEAN_STYLE] = clean }
+    }
+
+    suspend fun setThreads(threads: Int) {
+        context.openstyleDataStore.edit { it[Keys.THREADS] = threads.coerceIn(2, 6) }
+    }
+
+    suspend fun setKeepAudioFiles(keep: Boolean) {
+        context.openstyleDataStore.edit { it[Keys.KEEP_AUDIO] = keep }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.openstyleDataStore.edit { it[Keys.THEME_MODE] = mode.wireValue }
+    }
+}

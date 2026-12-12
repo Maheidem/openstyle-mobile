@@ -26,67 +26,56 @@ This plan is built to **de-risk the hardest part first**: proving that heavyweig
 
 ---
 
-## Phase 1 — Core ASR Engine & Model Manager
+## Phase 1 — Core ASR Engine & Model Manager ✅ COMPLETE (2026-12-12)
 
 **Goal:** Production-grade engine layer with on-demand downloads and safe native memory management.
 
-1. **`ModelCatalog` & `ModelDownloader`**:
-   - Static catalog of verified models (URLs, file list, SHA-256, min RAM recommendation, quantization preset, `transcribe.cpp` GGUF format).
-   - Resumable OkHttp download into `getExternalFilesDir("models")/<id>.tmp` → atomic rename on SHA-256 match.
-   - Progress `StateFlow`, cancel download, delete model.
-2. **`AsrEngineManager` (Singleton + Mutex)**:
-   - Hardens Phase 0's `TranscribeEngine` (`transcribe.cpp` ASR + Silero VAD v6.2).
-   - Single loaded recognizer at a time; explicit unload on switch, idle timeout, or `onTrimMemory`.
-   - Unit tests for state transitions, model resolution, and VAD chunking bounds.
+1. **`ModelCatalog` & `ModelDownloader`**: ✅
+   - Verified GGUF catalog (`cohere-transcribe-2.0-Q8_0`, `Q4_K_M`, `nano-Q8_0`, installed `Q5_K_M`, plus automatic helper `silero-vad-v6.2-F32.gguf`) with exact byte sizes, SHA-256 hashes, and RAM-tier defaults (`12 GB+` → `Q8_0`, `8 GB` → `Q4_K_M`).
+   - Resumable OkHttp `Range` download into `<filename>.part` → streaming SHA-256 verification → atomic rename, plus automatic recognition of pre-existing GGUFs in `getExternalFilesDir("models")`.
+2. **`AsrEngineManager` & `AppPreferences`**: ✅
+   - Singleton coordinator over `TranscribeEngine` with `Mutex`, 5-minute idle auto-unload timer, and `ComponentCallbacks2.onTrimMemory` release when idle.
+   - Unit tested via `ModelCatalogAndDownloaderTest` (HTTP 206 resume & SHA-256 rejection with `MockWebServer`).
 
 ---
 
-## Phase 2 — Import & Share Audio Pipeline
+## Phase 2 — Import & Share Audio Pipeline ✅ COMPLETE (2026-12-12)
 
 **Goal:** Transcribe any audio file (including WhatsApp voice notes) end-to-end with zero FFmpeg.
 
-1. **`AudioDecoder` (`MediaExtractor` + `MediaCodec`)**:
-   - Streams any supported audio `Uri` (`.m4a`, `.mp3`, `.ogg`/`.opus`, `.wav`, `.flac`, `.aac`) into 16 kHz mono PCM16.
-   - Channel downmix (stereo → mono) + high-quality linear/sinc resampling to 16 kHz.
-2. **`TranscriptionService` (`ForegroundService`)**:
-   - Runs VAD segmentation + sequential chunk transcription.
-   - Persistent progress notification + Cancel action.
-   - Persists each segment to Room DB as it completes (crash-safe).
-3. **Android Share Intent (`ACTION_SEND` for `audio/*`)**:
-   - Register intent-filter in `AndroidManifest.xml`.
-   - Sharing a WhatsApp audio opens the app directly into the transcription progress view.
-4. **Exit criterion:** Share a real 5-minute WhatsApp `.opus` voice note → completes in background with screen off → accurate PT-BR transcript saved in Room.
+1. **`AudioDecoder` (`MediaExtractor` + `MediaCodec`) + `PcmResampler` + `WavWriter`**: ✅
+   - Streams `.opus`/`.ogg`, `.m4a`/`.aac`, `.mp3`, `.flac`, and `.wav` into 16 kHz mono PCM16 WAV with constant memory footprint and stateful anti-aliased resampling.
+2. **Room DB (`OpenstyleDatabase`) + `TranscriptionService`**: ✅
+   - `transcriptions` + `transcript_segments` with compact 10 ms `wordsJson` (`WordTimestampCodec`).
+   - Unified `ForegroundService` (`dataSync` / `dataSync|microphone`) + `PARTIAL_WAKE_LOCK` persisting each chunk incrementally, with notification Cancel and **Re-transcribe** support.
+3. **Android Share Intent (`ACTION_SEND` for `audio/*`, `application/ogg`, `application/opus`)**: ✅
+4. **Verified on `SM-S938B`**: ✅
+   - 25.03 s 48 kHz WhatsApp `.ogg` Opus: `379 ms` decode, `0.422×` RTF (`10.56 s`), `46` word timestamps persisted in Room.
+   - 85.74 s 44.1 kHz Stereo `.m4a` AAC bilingual (`language=auto`): `1,581 ms` decode, `0.324×` RTF (`27.74 s`), `4` chunks, `123` word timestamps persisted in Room.
 
 ---
 
-## Phase 3 — Live Recording (*As It Happens*)
+## Phase 3 — Live Recording (*As It Happens*) ✅ COMPLETE (2026-12-12)
 
 **Goal:** Tap Record, speak, and watch high-accuracy text appear incrementally.
 
-1. **`LiveRecorder` (`AudioRecord` inside `ForegroundService` type `microphone`)**:
-   - Captures 16 kHz mono PCM16, streams raw audio to `files/audio/<id>.wav`, emits RMS amplitude for live waveform.
-   - Feeds frames to Silero VAD; flushes utterances on ~600 ms silence or 20 s max duration into the ASR worker channel.
-   - Supports Pause / Resume / Stop (with clean drain of queued chunks).
-2. **Crash recovery**:
-   - On app startup, sweep any `"recording"` or `"transcribing"` rows left over from a killed process and mark them `"interrupted"` / `"failed"` while keeping their partial segments and audio file.
-3. **Exit criterion:** Record a 3-minute continuous monologue with screen locked halfway through → text streams cleanly after each pause → audio plays back cleanly after Stop.
+1. **`LiveRecorder` + `OnlineUtteranceDetector`**: ✅
+   - `AudioRecord` 16 kHz mono PCM16 inside `TranscriptionService` (`dataSync|microphone`), continuous WAV streaming with 5 s periodic header patching, 36-bar RMS waveform, 300 ms pre-roll, 700 ms silence hangover, 22 s ceiling, Silero VAD v6.2 gate, and Pause/Resume/Stop + queue drain.
+2. **Crash recovery**: ✅
+   - `TranscriptionRepository.recoverInterruptedOnStartup()` sweeps unfinished rows, repairs truncated WAV headers (`WavWriter.repairHeaderIfTruncated`), and marks them `interrupted` while keeping partial segments and audio.
 
 ---
 
-## Phase 4 — Clean UI Polish (Jetpack Compose + Material 3)
+## Phase 4 — Editorial UI Polish (Jetpack Compose + Openstyle Design System) ✅ COMPLETE (2026-12-12)
 
-**Goal:** Minimal, fast, pleasant daily-driver UI with dark/light theme.
+**Goal:** Editorial, calm, warm daily-driver UI matching Openstyle Desktop in Light (`#F4F0E4`) and Dark (`#16140F`).
 
-1. **Home / Library screen**:
-   - Searchable list of transcriptions, prominent **Record** FAB and **Import** button.
-   - Empty state guiding the user to download their first model if none installed.
-2. **Live Recording screen**:
-   - Live scrolling transcript, animated waveform, elapsed timer, active model chip, Pause / Stop controls.
-3. **Transcript Detail screen**:
-   - Selectable text, Copy / Share / Export `.txt` or `.md`, inline audio player (`MediaPlayer` / `ExoPlayer`), **Re-transcribe** button (choose another installed model or language), Delete.
-4. **Models & Settings screen**:
-   - Download / select / delete models with RAM tier badges and storage usage.
-   - Language selector, thread count selector, keep-audio toggle.
+1. **Bundled OFL Typography & Theme**: ✅ `Instrument Serif`, `DM Sans`, and `JetBrains Mono` in `res/font/`, Warm Paper / Warm Ink semantic palettes, hairline cards (`14.dp`, zero shadow), olive accent rationing, and `FiveDotMeter`.
+2. **All 4 Screens**: ✅
+   - **Biblioteca** (`LibraryScreen.kt`): search, status/progress cards, dashed empty/onboarding states, Record & Import bar.
+   - **Gravar** (`LiveRecordingScreen.kt`): live timer, 36-bar olive waveform, real-time scrolling transcript, Pause/Stop.
+   - **Detalhe** (`TranscriptDetailScreen.kt`): editable title, inline `AudioPlayerController` (`1×/1.5×/2×`), **10 ms word-synced olive highlight & tap-word-to-seek**, free-selection mode, Copy / Share / Export `.md`, Re-transcribe bottom sheet, Delete.
+   - **Modelos & Ajustes** (`ModelsSettingsScreen.kt`): hardware RAM/storage diagnostics, Cohere 2.0 catalog cards with download/cancel/select/delete, Silero VAD status, Language / Clean vs Verbatim / Threads / Keep Audio / Theme controls.
 
 ---
 

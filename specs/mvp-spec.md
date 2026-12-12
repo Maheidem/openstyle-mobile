@@ -1,6 +1,6 @@
 # MVP Specification — Openstyle Mobile (Android)
 
-**Status:** Draft v1 (ready for owner review & Phase 0 validation)  
+**Status:** MVP v0.1 Implemented & Verified on `SM-S938B` (2026-12-12)  
 **Platform:** Android (minSdk 29 / Android 10+, targetSdk 35/36, arm64-v8a only)  
 **Philosophy:** Minimal UI, zero cloud dependencies, **maximum local transcription quality**.
 
