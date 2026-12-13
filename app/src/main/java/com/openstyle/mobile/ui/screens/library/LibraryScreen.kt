@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -64,9 +66,11 @@ import com.openstyle.mobile.ui.components.EditorialProgressBar
 import com.openstyle.mobile.ui.components.LiveBadge
 import com.openstyle.mobile.ui.components.MonoEyebrow
 import com.openstyle.mobile.ui.components.NeutralBadge
+import com.openstyle.mobile.ui.components.OpenstyleBrandMark
 import com.openstyle.mobile.ui.components.PageHeader
 import com.openstyle.mobile.ui.components.PassiveBadge
 import com.openstyle.mobile.ui.components.formatDurationMs
+import com.openstyle.mobile.ui.components.rememberOpenstyleHaptics
 import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
 import com.openstyle.mobile.ui.theme.SpaceGroteskFamily
@@ -75,20 +79,42 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private enum class LibraryFilter {
+    ALL,
+    LIVE,
+    IMPORTED,
+}
+
 @Composable
 fun LibraryScreen(
     container: AppContainer,
     onStartRecord: () -> Unit,
     onImportAudio: () -> Unit,
-    onOpenDetail: (String) -> Unit,
+    onOpenDetail: (id: String, searchQuery: String) -> Unit,
     onOpenModels: () -> Unit,
 ) {
     val colors = OpenstyleTheme.colors
+    val haptics = rememberOpenstyleHaptics()
     var searchQuery by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
 
     val transcriptions by remember(searchQuery) {
         container.repository.observeAll(searchQuery)
     }.collectAsState(initial = emptyList())
+
+    val liveCount = remember(transcriptions) {
+        transcriptions.count { it.source == TranscriptionSource.LIVE }
+    }
+    val importedCount = remember(transcriptions) {
+        transcriptions.count { it.source != TranscriptionSource.LIVE }
+    }
+    val filteredTranscriptions = remember(transcriptions, selectedFilter) {
+        when (selectedFilter) {
+            LibraryFilter.ALL -> transcriptions
+            LibraryFilter.LIVE -> transcriptions.filter { it.source == TranscriptionSource.LIVE }
+            LibraryFilter.IMPORTED -> transcriptions.filter { it.source != TranscriptionSource.LIVE }
+        }
+    }
 
     val liveState by container.liveRecorder.state.collectAsState()
     val settings by container.preferences.settingsFlow.collectAsState(
@@ -122,6 +148,7 @@ fun LibraryScreen(
                     EditorialButton(
                         text = if (liveState.isRecording) "Voltar à gravação" else "Gravar ao vivo",
                         onClick = {
+                            haptics.confirm()
                             if (hasInstalledModel) onStartRecord() else onOpenModels()
                         },
                         style = if (liveState.isRecording) EditorialButtonStyle.LIVE else EditorialButtonStyle.PRIMARY,
@@ -167,7 +194,13 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MonoEyebrow("OPENSTYLE · 100% LOCAL")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OpenstyleBrandMark(size = 20.dp)
+                        MonoEyebrow("OPENSTYLE · 100% LOCAL")
+                    }
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
@@ -301,16 +334,63 @@ fun LibraryScreen(
                 }
             }
 
-            if (transcriptions.isEmpty()) {
+            if (transcriptions.isNotEmpty() || selectedFilter != LibraryFilter.ALL) {
+                item(key = "filter_pills") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val filterItems = listOf(
+                            Triple(LibraryFilter.ALL, "Todos", transcriptions.size),
+                            Triple(LibraryFilter.LIVE, "Ao vivo", liveCount),
+                            Triple(LibraryFilter.IMPORTED, "Importados", importedCount),
+                        )
+                        filterItems.forEach { (filter, label, count) ->
+                            val selected = selectedFilter == filter
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) colors.foreground else colors.card)
+                                    .border(
+                                        1.dp,
+                                        if (selected) colors.foreground else colors.border,
+                                        RoundedCornerShape(999.dp),
+                                    )
+                                    .clickable {
+                                        if (selectedFilter != filter) {
+                                            haptics.tick()
+                                            selectedFilter = filter
+                                        }
+                                    }
+                                    .padding(horizontal = 13.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = "$label ($count)",
+                                    fontFamily = UrbanistFamily,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontSize = 12.5.sp,
+                                    color = if (selected) colors.background else colors.mutedForeground,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (filteredTranscriptions.isEmpty()) {
                 item(key = "empty_list") {
                     DashedEmptyState {
-                        MonoEyebrow(if (searchQuery.isBlank()) "NENHUMA TRANSCRIÇÃO" else "SEM RESULTADOS")
+                        MonoEyebrow(if (searchQuery.isBlank() && selectedFilter == LibraryFilter.ALL) "NENHUMA TRANSCRIÇÃO" else "SEM RESULTADOS")
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = if (searchQuery.isBlank()) {
-                                "Toque em Gravar ao vivo ou compartilhe um áudio do WhatsApp para começar."
-                            } else {
-                                "Nenhum trecho encontrado para \"$searchQuery\"."
+                            text = when {
+                                searchQuery.isNotBlank() -> "Nenhum trecho encontrado para \"$searchQuery\"."
+                                selectedFilter == LibraryFilter.LIVE -> "Nenhuma gravação ao vivo encontrada."
+                                selectedFilter == LibraryFilter.IMPORTED -> "Nenhum áudio importado encontrado."
+                                else -> "Toque em Gravar ao vivo ou compartilhe um áudio do WhatsApp para começar."
                             },
                             fontFamily = UrbanistFamily,
                             fontSize = 14.sp,
@@ -329,13 +409,13 @@ fun LibraryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         MonoEyebrow("RECENTES")
-                        MonoEyebrow("${transcriptions.size} ${if (transcriptions.size == 1) "ITEM" else "ITENS"}")
+                        MonoEyebrow("${filteredTranscriptions.size} ${if (filteredTranscriptions.size == 1) "ITEM" else "ITENS"}")
                     }
                 }
-                items(transcriptions, key = { it.id }) { item ->
+                items(filteredTranscriptions, key = { it.id }) { item ->
                     TranscriptionListCard(
                         item = item,
-                        onClick = { onOpenDetail(item.id) },
+                        onClick = { onOpenDetail(item.id, searchQuery.trim()) },
                     )
                 }
             }

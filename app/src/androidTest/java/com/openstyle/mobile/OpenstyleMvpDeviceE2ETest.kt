@@ -11,9 +11,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.openstyle.mobile.asr.ChunkStatus
 import com.openstyle.mobile.asr.ChunkedTranscriber
+import com.openstyle.mobile.asr.WordTimestamp
 import com.openstyle.mobile.audio.AudioDecoder
 import com.openstyle.mobile.audio.LivePartialDraft
 import com.openstyle.mobile.audio.LiveRecordingState
+import com.openstyle.mobile.audio.PlaybackState
 import com.openstyle.mobile.audio.WavWriter
 import com.openstyle.mobile.data.db.TranscriptionSource
 import com.openstyle.mobile.data.db.TranscriptionStatus
@@ -28,6 +30,7 @@ import com.openstyle.mobile.ui.screens.record.LiveRecordingScreen
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -51,6 +54,18 @@ class OpenstyleMvpDeviceE2ETest {
 
     private val testInputsDir: File
         get() = File(app.getExternalFilesDir(null), "test_inputs")
+
+    @After
+    fun tearDownCleanSyntheticRecords() = runBlocking {
+        cleanupSyntheticE2ERecords(app.container)
+    }
+
+    private suspend fun cleanupSyntheticE2ERecords(container: AppContainer) {
+        SYNTHETIC_IDS.forEach { id ->
+            container.repository.delete(id)
+            runCatching { File(container.audioDir, "$id.wav").delete() }
+        }
+    }
 
     @Test
     fun test01_modelCatalogDetectsDeviceModelsAndRamTier() {
@@ -295,34 +310,20 @@ class OpenstyleMvpDeviceE2ETest {
     fun test05_renderAllFourScreensLightAndDarkToVisualEvidence() {
         val container = app.container
 
-        // Seed a realistic live recording entry so Library & Live screen show rich live content
-        val liveId = "e2e-live-demo"
-        runBlocking {
-            container.repository.delete(liveId)
-            container.repository.create(
-                id = liveId,
-                title = "Gravação ao Vivo · Ideias de Produto",
-                source = TranscriptionSource.LIVE,
-                status = TranscriptionStatus.DONE,
-                modelId = ModelCatalog.ID_COHERE_Q8_0,
-                modelLabel = "COHERE 2.0 Q8_0",
-                language = "pt",
-                cleanStyle = true,
-            )
-            container.repository.appendSegment(
-                transcriptionId = liveId,
-                chunkIndex = 0,
-                startMs = 0L,
-                endMs = 9_400L,
-                text = "O Openstyle Mobile transcreve cada frase localmente logo após uma pausa, sem enviar áudio para a nuvem.",
-                words = emptyList(),
-            )
-            val liveEntity = container.repository.getById(liveId)!!
-            container.repository.update(liveEntity.copy(durationMs = 9_400L, rtf = 0.34))
-        }
+        // Clean any leftover synthetic e2e-* items FIRST so Library screenshots showcase
+        // only the owner's real recordings with zero synthetic clutter.
+        runBlocking { cleanupSyntheticE2ERecords(container) }
 
-        val detailEntity = runBlocking { container.repository.getById("e2e-whatsapp-opus-pt") }
-        val detailSegments = runBlocking { container.repository.observeSegments("e2e-whatsapp-opus-pt").first() }
+        val liveId = "e2e-live-demo"
+        val detailId = "e2e-visual-detail"
+        val detailPlayback = PlaybackState(
+            isReady = true,
+            isPlaying = false,
+            positionMs = 2_250L,
+            durationMs = 25_000L,
+            speed = 1.25f,
+            loadedPath = "preview.wav",
+        )
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
@@ -331,18 +332,81 @@ class OpenstyleMvpDeviceE2ETest {
                     container = container,
                     onStartRecord = {},
                     onImportAudio = {},
-                    onOpenDetail = {},
+                    onOpenDetail = { _, _ -> },
                     onOpenModels = {},
                 )
             }
 
+            captureScreen(scenario, "screen_library_dark.png", ThemeMode.DARK) {
+                LibraryScreen(
+                    container = container,
+                    onStartRecord = {},
+                    onImportAudio = {},
+                    onOpenDetail = { _, _ -> },
+                    onOpenModels = {},
+                )
+            }
+
+            // Seed temporary detail & live records solely for Detail/Live visual evidence (cleaned up in finally)
+            runBlocking {
+                container.repository.create(
+                    id = detailId,
+                    title = "Áudio do WhatsApp · Impostos e Viagem",
+                    source = TranscriptionSource.SHARE,
+                    status = TranscriptionStatus.DONE,
+                    modelId = ModelCatalog.ID_COHERE_Q8_0,
+                    modelLabel = "COHERE 2.0 Q8_0",
+                    language = "pt",
+                    cleanStyle = true,
+                )
+                val sampleText = "Viajantes que visitam países com impostos altos às vezes podem economizar uma quantia considerável de dinheiro, especialmente em produtos como bebidas alcoólicas e tabaco."
+                val tokens = sampleText.split(" ")
+                val step = 10_000L / tokens.size
+                val words = tokens.mapIndexed { idx, w ->
+                    val t0 = 1_000L + idx * step
+                    WordTimestamp(t0, t0 + step - 40L, w)
+                }
+                container.repository.appendSegment(
+                    transcriptionId = detailId,
+                    chunkIndex = 0,
+                    startMs = 1_000L,
+                    endMs = 11_200L,
+                    text = sampleText,
+                    words = words,
+                )
+                val savedDetail = container.repository.getById(detailId)!!
+                container.repository.update(savedDetail.copy(durationMs = 25_000L, rtf = 0.42))
+
+                container.repository.create(
+                    id = liveId,
+                    title = "Gravação ao Vivo · Ideias de Produto",
+                    source = TranscriptionSource.LIVE,
+                    status = TranscriptionStatus.RECORDING,
+                    modelId = ModelCatalog.ID_COHERE_Q8_0,
+                    modelLabel = "COHERE 2.0 Q8_0",
+                    language = "pt",
+                    cleanStyle = true,
+                )
+                container.repository.appendSegment(
+                    transcriptionId = liveId,
+                    chunkIndex = 0,
+                    startMs = 0L,
+                    endMs = 9_400L,
+                    text = "O Openstyle Mobile transcreve cada frase localmente logo após uma pausa, sem enviar áudio para a nuvem.",
+                    words = emptyList(),
+                )
+            }
+
+            val detailEntity = runBlocking { container.repository.getById(detailId) }
+            val detailSegments = runBlocking { container.repository.observeSegments(detailId).first() }
+
             captureScreen(scenario, "screen_detail_wordsync_light.png", ThemeMode.LIGHT) {
                 TranscriptDetailScreen(
                     container = container,
-                    transcriptionId = "e2e-whatsapp-opus-pt",
-                    initialSeekMs = 2_250L,
+                    transcriptionId = detailId,
                     initialEntity = detailEntity,
                     initialSegments = detailSegments,
+                    previewPlaybackState = detailPlayback,
                     onBack = {},
                 )
             }
@@ -393,28 +457,19 @@ class OpenstyleMvpDeviceE2ETest {
                 )
             }
 
-            captureScreen(scenario, "screen_library_dark.png", ThemeMode.DARK) {
-                LibraryScreen(
-                    container = container,
-                    onStartRecord = {},
-                    onImportAudio = {},
-                    onOpenDetail = {},
-                    onOpenModels = {},
-                )
-            }
-
             captureScreen(scenario, "screen_detail_dark.png", ThemeMode.DARK) {
                 TranscriptDetailScreen(
                     container = container,
-                    transcriptionId = "e2e-whatsapp-opus-pt",
-                    initialSeekMs = 2_250L,
+                    transcriptionId = detailId,
                     initialEntity = detailEntity,
                     initialSegments = detailSegments,
+                    previewPlaybackState = detailPlayback,
                     onBack = {},
                 )
             }
         } finally {
             scenario.close()
+            runBlocking { cleanupSyntheticE2ERecords(container) }
         }
     }
 
@@ -437,7 +492,7 @@ class OpenstyleMvpDeviceE2ETest {
             val cv = ComposeView(activity).apply {
                 layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
                 setContent {
-                    OpenstyleTheme(themeMode = themeMode) {
+                    OpenstyleTheme(themeMode = themeMode, animationsEnabled = false) {
                         content()
                     }
                 }
@@ -491,5 +546,12 @@ class OpenstyleMvpDeviceE2ETest {
 
     companion object {
         private const val TAG = "OpenstyleDeviceE2E"
+        private val SYNTHETIC_IDS = listOf(
+            "e2e-whatsapp-opus-pt",
+            "e2e-m4a-bilingual-auto",
+            "e2e-live-recovery-check",
+            "e2e-live-demo",
+            "e2e-visual-detail",
+        )
     }
 }

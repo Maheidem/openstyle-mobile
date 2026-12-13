@@ -14,6 +14,7 @@ import androidx.core.view.WindowCompat
 import com.openstyle.mobile.data.prefs.ThemeMode
 
 val LocalOpenstyleColors = staticCompositionLocalOf { MacLightColors }
+val LocalAnimationsEnabled = staticCompositionLocalOf { true }
 
 object OpenstyleTheme {
     val colors: OpenstyleColors
@@ -23,6 +24,8 @@ object OpenstyleTheme {
 @Composable
 fun OpenstyleTheme(
     themeMode: ThemeMode = ThemeMode.LIGHT,
+    animationsEnabled: Boolean = !android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true) &&
+        runCatching { android.animation.ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true),
     content: @Composable () -> Unit,
 ) {
     val useDark = when (themeMode) {
@@ -78,7 +81,10 @@ fun OpenstyleTheme(
         }
     }
 
-    CompositionLocalProvider(LocalOpenstyleColors provides palette) {
+    CompositionLocalProvider(
+        LocalOpenstyleColors provides palette,
+        LocalAnimationsEnabled provides animationsEnabled,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = OpenstyleTypography,

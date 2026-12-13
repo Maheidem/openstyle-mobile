@@ -1,6 +1,12 @@
 package com.openstyle.mobile.ui.components
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,11 +30,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -38,6 +48,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
+import com.openstyle.mobile.ui.theme.LocalAnimationsEnabled
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
 import com.openstyle.mobile.ui.theme.SpaceGroteskFamily
 import com.openstyle.mobile.ui.theme.UrbanistFamily
@@ -210,8 +221,59 @@ fun PassiveBadge(
 }
 
 /**
+ * Mini Openstyle Mac v3.3 brand mark: rounded ink tile with 5 symmetric waveform bars
+ * and the coral accent-live peak on the center bar.
+ */
+@Composable
+fun OpenstyleBrandMark(
+    modifier: Modifier = Modifier,
+    size: Dp = 22.dp,
+) {
+    val colors = OpenstyleTheme.colors
+    val tileColor = Color(0xFF1D2129)
+    val borderColor = if (colors.isDark) colors.border else Color.Transparent
+    val barColor = Color.White
+    val coralColor = Color(0xFFE4574D)
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(6.dp))
+            .background(tileColor)
+            .border(if (colors.isDark) 1.dp else 0.dp, borderColor, RoundedCornerShape(6.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.size(size)) {
+            val s = this.size.minDimension / 512f
+            // 5 bars scaled slightly inside the small 22dp tile for crisp legibility
+            val barWidth = 34f * s
+            val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            val centersX = floatArrayOf(128f, 192f, 256f, 320f, 384f)
+            val heights = floatArrayOf(110f, 190f, 250f, 190f, 110f)
+            centersX.forEachIndexed { idx, cx ->
+                val h = heights[idx] * s
+                val top = (this.size.height - h) / 2f
+                drawRoundRect(
+                    color = barColor,
+                    topLeft = Offset(cx * s - barWidth / 2f, top),
+                    size = Size(barWidth, h),
+                    cornerRadius = radius,
+                )
+            }
+            // Coral peak dot on center bar
+            val centerTop = (this.size.height - 250f * s) / 2f
+            drawCircle(
+                color = coralColor,
+                radius = barWidth / 2f,
+                center = Offset(256f * s, centerTop + barWidth / 2f),
+            )
+        }
+    }
+}
+
+/**
  * Coral Fence badge (`--live`): EXCLUSIVELY for active live recording state.
- * Uses Mac v3.3 5.dp mono badge geometry.
+ * Uses Mac v3.3 5.dp mono badge geometry with a subtle pulsing dot.
  */
 @Composable
 fun LiveBadge(
@@ -221,6 +283,22 @@ fun LiveBadge(
 ) {
     val colors = OpenstyleTheme.colors
     val shape = RoundedCornerShape(5.dp)
+    val animateDot = showDot && LocalAnimationsEnabled.current
+    val dotAlpha = if (animateDot) {
+        val pulseTransition = rememberInfiniteTransition(label = "live_dot_pulse")
+        val animated by pulseTransition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 0.35f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 850),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "live_dot_alpha",
+        )
+        animated
+    } else {
+        1.0f
+    }
     Row(
         modifier = modifier
             .clip(shape)
@@ -233,6 +311,7 @@ fun LiveBadge(
             Box(
                 modifier = Modifier
                     .size(5.dp)
+                    .alpha(dotAlpha)
                     .clip(CircleShape)
                     .background(colors.live),
             )

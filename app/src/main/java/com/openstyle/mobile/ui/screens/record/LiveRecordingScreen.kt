@@ -1,5 +1,6 @@
 package com.openstyle.mobile.ui.screens.record
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,15 +24,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +59,7 @@ import com.openstyle.mobile.ui.components.MonoEyebrow
 import com.openstyle.mobile.ui.components.NeutralBadge
 import com.openstyle.mobile.ui.components.PageHeader
 import com.openstyle.mobile.ui.components.formatDurationMs
+import com.openstyle.mobile.ui.components.rememberOpenstyleHaptics
 import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
 import com.openstyle.mobile.ui.theme.SpaceGroteskFamily
@@ -65,12 +71,18 @@ fun LiveRecordingScreen(
     container: AppContainer,
     transcriptionId: String,
     previewPartialDraft: LivePartialDraft? = null,
+    onKeepInBackground: () -> Unit = {},
     onFinishedNavigateToDetail: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val colors = OpenstyleTheme.colors
+    val haptics = rememberOpenstyleHaptics()
+    var showBackConfirmDialog by remember { mutableStateOf(false) }
 
     val liveState by container.liveRecorder.state.collectAsState()
+    BackHandler(enabled = liveState.isRecording && !liveState.isStopping) {
+        showBackConfirmDialog = true
+    }
     val entity by remember(transcriptionId) {
         container.repository.observeById(transcriptionId)
     }.collectAsState(initial = null)
@@ -116,6 +128,7 @@ fun LiveRecordingScreen(
                     EditorialButton(
                         text = if (liveState.isPaused) "Retomar" else "Pausar",
                         onClick = {
+                            haptics.confirm()
                             if (liveState.isPaused) {
                                 TranscriptionService.resumeLiveRecording(context)
                             } else {
@@ -135,7 +148,10 @@ fun LiveRecordingScreen(
                     )
                     EditorialButton(
                         text = if (liveState.isStopping) "Finalizando..." else "Finalizar",
-                        onClick = { TranscriptionService.stopLiveRecording(context) },
+                        onClick = {
+                            haptics.confirm()
+                            TranscriptionService.stopLiveRecording(context)
+                        },
                         style = EditorialButtonStyle.LIVE,
                         enabled = !liveState.isStopping,
                         modifier = Modifier.weight(1f),
@@ -355,5 +371,66 @@ fun LiveRecordingScreen(
                 }
             }
         }
+    }
+
+    if (showBackConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showBackConfirmDialog = false },
+            containerColor = colors.card,
+            title = {
+                Text(
+                    text = "Gravação em andamento",
+                    fontFamily = SpaceGroteskFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 20.sp,
+                    color = colors.foreground,
+                )
+            },
+            text = {
+                Text(
+                    text = "Você pode manter a gravação rodando em segundo plano (inclusive com a tela bloqueada) ou finalizar agora.",
+                    fontFamily = UrbanistFamily,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = colors.mutedForeground,
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            showBackConfirmDialog = false
+                            haptics.confirm()
+                            TranscriptionService.stopLiveRecording(context)
+                        },
+                    ) {
+                        Text(
+                            text = "Finalizar",
+                            color = colors.live,
+                            fontFamily = UrbanistFamily,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            showBackConfirmDialog = false
+                            onKeepInBackground()
+                        },
+                    ) {
+                        Text(
+                            text = "Manter em 2º plano",
+                            color = colors.accentPassiveInk,
+                            fontFamily = UrbanistFamily,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBackConfirmDialog = false }) {
+                    Text("Continuar aqui", color = colors.mutedForeground, fontFamily = UrbanistFamily)
+                }
+            },
+        )
     }
 }

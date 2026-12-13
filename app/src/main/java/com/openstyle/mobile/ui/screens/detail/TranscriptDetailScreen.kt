@@ -33,18 +33,28 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Forward10
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Replay10
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -68,6 +78,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -76,11 +88,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -107,15 +122,23 @@ import com.openstyle.mobile.ui.components.MonoEyebrow
 import com.openstyle.mobile.ui.components.NeutralBadge
 import com.openstyle.mobile.ui.components.PassiveBadge
 import com.openstyle.mobile.ui.components.formatDurationMs
+import com.openstyle.mobile.ui.components.rememberOpenstyleHaptics
 import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
 import com.openstyle.mobile.ui.theme.SpaceGroteskFamily
 import com.openstyle.mobile.ui.theme.UrbanistFamily
+import com.openstyle.mobile.util.ExportFormatter
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private data class TranscriptSearchMatch(
+    val segmentIndex: Int,
+    val startChar: Int,
+    val endChar: Int,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -123,6 +146,7 @@ fun TranscriptDetailScreen(
     container: AppContainer,
     transcriptionId: String,
     initialSeekMs: Long = -1L,
+    initialSearchQuery: String = "",
     initialEntity: TranscriptionEntity? = null,
     initialSegments: List<TranscriptSegmentEntity> = emptyList(),
     initialAutoFollowEnabled: Boolean = true,
@@ -132,6 +156,7 @@ fun TranscriptDetailScreen(
 ) {
     val context = LocalContext.current
     val colors = OpenstyleTheme.colors
+    val haptics = rememberOpenstyleHaptics()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -186,6 +211,12 @@ fun TranscriptDetailScreen(
     var renameDraft by remember { mutableStateOf("") }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showRetranscribeSheet by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
+
+    // In-transcript search state
+    var showSearchBar by remember(initialSearchQuery) { mutableStateOf(initialSearchQuery.isNotBlank()) }
+    var searchQuery by remember(initialSearchQuery) { mutableStateOf(initialSearchQuery) }
+    var activeMatchCursor by remember { mutableIntStateOf(0) }
 
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialFirstVisibleItemIndex)
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
@@ -195,28 +226,38 @@ fun TranscriptDetailScreen(
         }
     }
 
-    val exportLauncher = rememberLauncherForActivityResult(
+    fun writeExportUri(uri: android.net.Uri?, payload: String, successMsg: String) {
+        if (uri == null) return
+        scope.launch {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { os ->
+                    os.write(payload.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                haptics.confirm()
+                snackbarHostState.showSnackbar(successMsg)
+            }
+        }
+    }
+
+    val exportMdLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/markdown"),
     ) { uri ->
         val current = entity ?: return@rememberLauncherForActivityResult
-        if (uri != null) {
-            scope.launch {
-                runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { os ->
-                        val md = buildString {
-                            append("# ").append(current.title).append("\n\n")
-                            append("- Modelo: ").append(current.modelLabel).append('\n')
-                            append("- Idioma: ").append(current.language.uppercase(Locale.US)).append('\n')
-                            append("- Duração: ").append(formatDurationMs(current.durationMs)).append("\n\n")
-                            append(current.fullText)
-                        }
-                        os.write(md.toByteArray(Charsets.UTF_8))
-                    }
-                }.onSuccess {
-                    snackbarHostState.showSnackbar("Transcrição exportada com sucesso.")
-                }
-            }
-        }
+        writeExportUri(uri, ExportFormatter.formatMarkdown(current, segments), "Markdown exportado.")
+    }
+
+    val exportTxtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        val current = entity ?: return@rememberLauncherForActivityResult
+        writeExportUri(uri, ExportFormatter.formatPlainText(current, segments), "Texto (.txt) exportado.")
+    }
+
+    val exportSrtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-subrip"),
+    ) { uri ->
+        writeExportUri(uri, ExportFormatter.formatSrt(segments), "Legendas (.srt) exportadas.")
     }
 
     val decodedSegments = remember(segments) {
@@ -225,6 +266,28 @@ fun TranscriptDetailScreen(
     val hasWordTimestamps = remember(decodedSegments) {
         decodedSegments.any { it.second.isNotEmpty() }
     }
+
+    val searchMatches = remember(decodedSegments, searchQuery) {
+        val needle = searchQuery.trim()
+        if (needle.isEmpty()) {
+            emptyList()
+        } else {
+            buildList {
+                decodedSegments.forEachIndexed { segIdx, (seg, words) ->
+                    val display = if (words.isNotEmpty()) words.joinToString(" ") { it.text } else seg.text
+                    var start = 0
+                    while (start < display.length) {
+                        val found = display.indexOf(needle, startIndex = start, ignoreCase = true)
+                        if (found < 0) break
+                        add(TranscriptSearchMatch(segIdx, found, found + needle.length))
+                        start = found + needle.length
+                    }
+                }
+            }
+        }
+    }
+    val safeMatchCursor = if (searchMatches.isEmpty()) 0 else activeMatchCursor.mod(searchMatches.size)
+    val activeMatch = searchMatches.getOrNull(safeMatchCursor)
 
     val activeSegmentIndex = remember(decodedSegments, playback.positionMs, playback.isReady) {
         if (!playback.isReady || decodedSegments.isEmpty()) {
@@ -257,6 +320,7 @@ fun TranscriptDetailScreen(
                         EditorialButton(
                             text = "Copiar",
                             onClick = {
+                                haptics.confirm()
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText(current.title, current.fullText))
                                 scope.launch { snackbarHostState.showSnackbar("Texto copiado.") }
@@ -322,6 +386,15 @@ fun TranscriptDetailScreen(
             }
         }
 
+        // Jump smoothly to active search match when query or cursor changes
+        LaunchedEffect(activeMatch, firstSegmentLazyIndex) {
+            val match = activeMatch ?: return@LaunchedEffect
+            autoFollowEnabled = false
+            val targetIdx = firstSegmentLazyIndex + match.segmentIndex
+            listState.animateScrollToItem(index = targetIdx, scrollOffset = -contextOffsetPx)
+        }
+
+        // Auto-follow active spoken segment during playback
         LaunchedEffect(activeSegmentIndex, autoFollowEnabled, playback.isPlaying, wordSyncMode) {
             if (!autoFollowEnabled || !playback.isPlaying || activeSegmentIndex < 0 || !wordSyncMode || !hasWordTimestamps) {
                 return@LaunchedEffect
@@ -349,7 +422,7 @@ fun TranscriptDetailScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.background)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -370,50 +443,197 @@ fun TranscriptDetailScreen(
                     MonoEyebrow("BIBLIOTECA", color = colors.foreground)
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                    if (current.fullText.isNotBlank()) {
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                showSearchBar = !showSearchBar
+                                if (!showSearchBar) {
+                                    searchQuery = ""
+                                    activeMatchCursor = 0
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = "Buscar na transcrição",
+                                tint = if (showSearchBar) colors.accentPassiveInk else colors.foreground,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
                             renameDraft = current.title
                             showRenameDialog = true
                         },
                     ) {
-                        Icon(Icons.Outlined.Edit, contentDescription = "Renomear", tint = colors.foreground, modifier = Modifier.size(19.dp))
+                        Icon(Icons.Outlined.Edit, contentDescription = "Renomear", tint = colors.foreground, modifier = Modifier.size(18.dp))
                     }
                     if (audioExists && !isInProgress) {
                         IconButton(onClick = { showRetranscribeSheet = true }) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "Retranscrever", tint = colors.foreground, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Outlined.Refresh, contentDescription = "Retranscrever", tint = colors.foreground, modifier = Modifier.size(19.dp))
                         }
                     }
                     if (current.fullText.isNotBlank()) {
-                        IconButton(onClick = { exportLauncher.launch("${current.title.take(36)}.md") }) {
-                            Icon(Icons.Outlined.Download, contentDescription = "Exportar Markdown", tint = colors.foreground, modifier = Modifier.size(19.dp))
+                        IconButton(onClick = { showExportSheet = true }) {
+                            Icon(Icons.Outlined.Download, contentDescription = "Exportar ou copiar", tint = colors.foreground, modifier = Modifier.size(19.dp))
                         }
                     }
                     IconButton(onClick = { showDeleteDialog = true }) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Excluir", tint = colors.destructive, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Excluir", tint = colors.destructive, modifier = Modifier.size(19.dp))
                     }
                 }
             }
 
             // 2. Sticky 10 ms Word-Sync Audio Player pinned above transcript scroll
+            HorizontalDivider(thickness = 1.dp, color = colors.border)
             if (showStickyPlayer) {
-                HorizontalDivider(thickness = 1.dp, color = colors.border)
                 StickyAudioPlayerBar(
                     playback = playback,
                     hasWordTimestamps = hasWordTimestamps,
                     wordSyncMode = wordSyncMode,
-                    onToggleWordSync = { wordSyncMode = !wordSyncMode },
-                    onCycleSpeed = { player.cycleSpeed() },
+                    onToggleWordSync = {
+                        haptics.tick()
+                        wordSyncMode = !wordSyncMode
+                    },
+                    onCycleSpeed = {
+                        haptics.tick()
+                        player.cycleSpeed()
+                    },
                     onTogglePlayPause = {
+                        haptics.tick()
                         if (!playback.isPlaying) {
                             autoFollowEnabled = true
                         }
                         player.togglePlayPause()
                     },
+                    onSkipBackward = {
+                        haptics.tick()
+                        player.skipBy(-10_000L)
+                    },
+                    onSkipForward = {
+                        haptics.tick()
+                        player.skipBy(10_000L)
+                    },
                     onSeekTo = { ms -> player.seekTo(ms) },
                 )
                 HorizontalDivider(thickness = 1.dp, color = colors.border)
-            } else {
+            }
+
+            // 2b. Optional pinned in-transcript search bar
+            if (showSearchBar) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.background)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.card)
+                            .border(1.dp, colors.accentPassiveBorder, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = colors.accentPassiveInk,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "Buscar na transcrição...",
+                                    fontFamily = UrbanistFamily,
+                                    fontSize = 13.5.sp,
+                                    color = colors.mutedForeground,
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = {
+                                    searchQuery = it
+                                    activeMatchCursor = 0
+                                },
+                                singleLine = true,
+                                cursorBrush = SolidColor(colors.ring),
+                                textStyle = TextStyle(
+                                    color = colors.foreground,
+                                    fontFamily = UrbanistFamily,
+                                    fontSize = 13.5.sp,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (searchQuery.isNotBlank()) {
+                            Text(
+                                text = if (searchMatches.isEmpty()) "0/0" else "${safeMatchCursor + 1}/${searchMatches.size}",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 10.5.sp,
+                                color = if (searchMatches.isEmpty()) colors.mutedForeground else colors.accentPassiveInk,
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (searchMatches.isNotEmpty()) {
+                                haptics.tick()
+                                activeMatchCursor = (safeMatchCursor - 1).mod(searchMatches.size)
+                            }
+                        },
+                        enabled = searchMatches.size > 1,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowUp,
+                            contentDescription = "Ocorrência anterior",
+                            tint = if (searchMatches.size > 1) colors.foreground else colors.mutedForeground.copy(alpha = 0.4f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (searchMatches.isNotEmpty()) {
+                                haptics.tick()
+                                activeMatchCursor = (safeMatchCursor + 1).mod(searchMatches.size)
+                            }
+                        },
+                        enabled = searchMatches.size > 1,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = "Próxima ocorrência",
+                            tint = if (searchMatches.size > 1) colors.foreground else colors.mutedForeground.copy(alpha = 0.4f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            searchQuery = ""
+                            activeMatchCursor = 0
+                            showSearchBar = false
+                        },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Fechar busca",
+                            tint = colors.mutedForeground,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
                 HorizontalDivider(thickness = 1.dp, color = colors.border)
             }
 
@@ -539,6 +759,7 @@ fun TranscriptDetailScreen(
 
                     if (decodedSegments.isNotEmpty() && wordSyncMode && hasWordTimestamps) {
                         item(key = "transcript_eyebrow") {
+                            val countLabel = if (decodedSegments.size == 1) "1 TRECHO" else "${decodedSegments.size} TRECHOS"
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -546,19 +767,24 @@ fun TranscriptDetailScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                MonoEyebrow("TRANSCRIÇÃO · ${decodedSegments.size} TRECHOS")
+                                MonoEyebrow("TRANSCRIÇÃO · $countLabel")
                                 MonoEyebrow("TOQUE NA PALAVRA", color = colors.accentPassiveInk)
                             }
                         }
                         itemsIndexed(decodedSegments, key = { _, pair -> pair.first.id }) { index, (seg, words) ->
                             val isActiveSegment = index == activeSegmentIndex
                             val segActiveTime = playback.positionMs.takeIf { isActiveSegment && playback.isReady }
+                            val segMatches = searchMatches.filter { it.segmentIndex == index }
+                            val segActiveMatch = activeMatch?.takeIf { it.segmentIndex == index }
                             WordSyncedTranscriptRow(
                                 segment = seg,
                                 words = words,
                                 activePositionMs = segActiveTime,
                                 isSegmentActive = isActiveSegment,
+                                searchMatches = segMatches,
+                                activeSearchMatch = segActiveMatch,
                                 onSeekToWord = { ms ->
+                                    haptics.tick()
                                     autoFollowEnabled = true
                                     player.seekTo(ms)
                                 },
@@ -613,6 +839,7 @@ fun TranscriptDetailScreen(
                             .padding(bottom = 14.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .clickable {
+                                haptics.tick()
                                 autoFollowEnabled = true
                                 val targetIdx = firstSegmentLazyIndex + activeSegmentIndex
                                 scope.launch {
@@ -644,6 +871,86 @@ fun TranscriptDetailScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showExportSheet) {
+        val current = entity
+        if (current != null) {
+            val safeFileBase = current.title
+                .replace(Regex("[^\\p{L}\\p{N}\\s._-]"), "")
+                .trim()
+                .take(40)
+                .ifBlank { "transcricao" }
+            ModalBottomSheet(
+                onDismissRequest = { showExportSheet = false },
+                containerColor = colors.card,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    MonoEyebrow("EXPORTAR & COPIAR", color = colors.accentPassiveInk)
+                    Text(
+                        text = "Escolha o formato",
+                        fontFamily = SpaceGroteskFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 22.sp,
+                        color = colors.foreground,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    ExportOptionRow(
+                        icon = Icons.Outlined.Schedule,
+                        title = "Copiar com timestamps",
+                        subtitle = "Formato [00:14] Texto por trecho",
+                        onClick = {
+                            showExportSheet = false
+                            haptics.confirm()
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(
+                                ClipData.newPlainText(
+                                    current.title,
+                                    ExportFormatter.formatWithTimestamps(current, segments),
+                                ),
+                            )
+                            scope.launch { snackbarHostState.showSnackbar("Copiado com timestamps.") }
+                        },
+                    )
+                    ExportOptionRow(
+                        icon = Icons.Outlined.Subtitles,
+                        title = "Exportar legendas (.SRT)",
+                        subtitle = "SubRip padrão com marcações de tempo",
+                        enabled = segments.isNotEmpty(),
+                        onClick = {
+                            showExportSheet = false
+                            exportSrtLauncher.launch("$safeFileBase.srt")
+                        },
+                    )
+                    ExportOptionRow(
+                        icon = Icons.Outlined.Description,
+                        title = "Exportar Markdown (.MD)",
+                        subtitle = "Cabeçalho com modelo, idioma e timestamps",
+                        onClick = {
+                            showExportSheet = false
+                            exportMdLauncher.launch("$safeFileBase.md")
+                        },
+                    )
+                    ExportOptionRow(
+                        icon = Icons.Outlined.Download,
+                        title = "Exportar texto puro (.TXT)",
+                        subtitle = "Somente os parágrafos transcritos",
+                        onClick = {
+                            showExportSheet = false
+                            exportTxtLauncher.launch("$safeFileBase.txt")
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
             }
         }
@@ -866,6 +1173,50 @@ fun TranscriptDetailScreen(
 }
 
 @Composable
+private fun ExportOptionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val colors = OpenstyleTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.background)
+            .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (enabled) colors.foreground else colors.mutedForeground.copy(alpha = 0.45f),
+            modifier = Modifier.size(20.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontFamily = UrbanistFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.5.sp,
+                color = if (enabled) colors.foreground else colors.mutedForeground.copy(alpha = 0.5f),
+            )
+            Text(
+                text = subtitle,
+                fontFamily = UrbanistFamily,
+                fontSize = 12.sp,
+                color = colors.mutedForeground,
+            )
+        }
+    }
+}
+
+@Composable
 private fun StickyAudioPlayerBar(
     playback: PlaybackState,
     hasWordTimestamps: Boolean,
@@ -873,14 +1224,21 @@ private fun StickyAudioPlayerBar(
     onToggleWordSync: () -> Unit,
     onCycleSpeed: () -> Unit,
     onTogglePlayPause: () -> Unit,
+    onSkipBackward: () -> Unit,
+    onSkipForward: () -> Unit,
     onSeekTo: (Long) -> Unit,
 ) {
     val colors = OpenstyleTheme.colors
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubPositionMs by remember { mutableLongStateOf(playback.positionMs) }
+    val displayedMs = if (isScrubbing) scrubPositionMs else playback.positionMs
+    val maxDuration = playback.durationMs.coerceAtLeast(1L)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.card)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -938,8 +1296,24 @@ private fun StickyAudioPlayerBar(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(colors.secondary)
+                    .clickable(onClick = onSkipBackward),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Replay10,
+                    contentDescription = "Voltar 10 segundos",
+                    tint = colors.foreground,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .size(38.dp)
@@ -956,11 +1330,34 @@ private fun StickyAudioPlayerBar(
                 )
             }
 
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(colors.secondary)
+                    .clickable(onClick = onSkipForward),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Forward10,
+                    contentDescription = "Avançar 10 segundos",
+                    tint = colors.foreground,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
             Column(modifier = Modifier.weight(1f)) {
                 Slider(
-                    value = playback.positionMs.toFloat().coerceIn(0f, playback.durationMs.coerceAtLeast(1L).toFloat()),
-                    onValueChange = { onSeekTo(it.toLong()) },
-                    valueRange = 0f..(playback.durationMs.coerceAtLeast(1L).toFloat()),
+                    value = displayedMs.toFloat().coerceIn(0f, maxDuration.toFloat()),
+                    onValueChange = { value ->
+                        isScrubbing = true
+                        scrubPositionMs = value.toLong()
+                    },
+                    onValueChangeFinished = {
+                        onSeekTo(scrubPositionMs)
+                        isScrubbing = false
+                    },
+                    valueRange = 0f..maxDuration.toFloat(),
                     colors = SliderDefaults.colors(
                         thumbColor = colors.accentPassiveInk,
                         activeTrackColor = colors.accentPassiveInk,
@@ -973,7 +1370,7 @@ private fun StickyAudioPlayerBar(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = formatDurationMs(playback.positionMs),
+                        text = formatDurationMs(displayedMs),
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Medium,
                         fontSize = 10.sp,
@@ -993,7 +1390,8 @@ private fun StickyAudioPlayerBar(
 
 /**
  * Clean 2-column Openstyle Mac v3.3 transcript line:
- * fixed-width mono timestamp on the left + tappable word-synced Urbanist paragraph on the right.
+ * fixed-width mono timestamp on the left + tappable word-synced Urbanist paragraph on the right,
+ * supporting both 10 ms active word highlight and in-transcript search match highlights.
  */
 @Composable
 private fun WordSyncedTranscriptRow(
@@ -1001,6 +1399,8 @@ private fun WordSyncedTranscriptRow(
     words: List<WordTimestamp>,
     activePositionMs: Long?,
     isSegmentActive: Boolean,
+    searchMatches: List<TranscriptSearchMatch>,
+    activeSearchMatch: TranscriptSearchMatch?,
     onSeekToWord: (Long) -> Unit,
 ) {
     val colors = OpenstyleTheme.colors
@@ -1012,7 +1412,7 @@ private fun WordSyncedTranscriptRow(
         }
     }
 
-    val annotated = remember(words, activeWordIdx, colors) {
+    val annotated = remember(words, activeWordIdx, searchMatches, activeSearchMatch, colors) {
         buildAnnotatedString {
             if (words.isEmpty()) {
                 append(segment.text)
@@ -1038,18 +1438,43 @@ private fun WordSyncedTranscriptRow(
                     pop()
                 }
             }
+            val len = this.length
+            searchMatches.forEach { m ->
+                val s = m.startChar.coerceIn(0, len)
+                val e = m.endChar.coerceIn(s, len)
+                if (e > s) {
+                    val isCurrent = m == activeSearchMatch
+                    addStyle(
+                        style = if (isCurrent) {
+                            SpanStyle(
+                                background = colors.accentPassiveInk,
+                                color = colors.primaryForeground,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        } else {
+                            SpanStyle(
+                                background = colors.accentPassiveBg,
+                                color = colors.accentPassiveInk,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        },
+                        start = s,
+                        end = e,
+                    )
+                }
+            }
         }
     }
 
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val rowBg = if (isSegmentActive) colors.card else colors.card
-    val rowBorder = if (isSegmentActive) colors.accentPassiveBorder else colors.border
+    val highlighted = isSegmentActive || activeSearchMatch != null
+    val rowBorder = if (highlighted) colors.accentPassiveBorder else colors.border
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(rowBg)
+            .background(colors.card)
             .border(1.dp, rowBorder, RoundedCornerShape(10.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1058,9 +1483,9 @@ private fun WordSyncedTranscriptRow(
         Text(
             text = formatDurationMs(segment.startMs),
             fontFamily = JetBrainsMonoFamily,
-            fontWeight = if (isSegmentActive) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
             fontSize = 11.sp,
-            color = if (isSegmentActive) colors.accentPassiveInk else colors.mutedForeground,
+            color = if (highlighted) colors.accentPassiveInk else colors.mutedForeground,
             modifier = Modifier
                 .width(52.dp)
                 .clip(RoundedCornerShape(4.dp))

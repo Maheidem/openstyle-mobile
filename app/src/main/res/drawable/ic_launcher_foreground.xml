@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Port 1:1 from Openstyle Mac v3.3 master icon (apps/electron/build/icon.svg) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="0.76"
+        android:scaleY="0.76">
+        <!-- 5 symmetric rounded-cap white waveform bars -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M146,234 A14,14 0 0,1 174,234 L174,278 A14,14 0 0,1 146,278 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M194,204 A14,14 0 0,1 222,204 L222,308 A14,14 0 0,1 194,308 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M242,188 A14,14 0 0,1 270,188 L270,338 A14,14 0 0,1 242,338 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M290,204 A14,14 0 0,1 318,204 L318,308 A14,14 0 0,1 290,308 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M338,234 A14,14 0 0,1 366,234 L366,278 A14,14 0 0,1 338,278 Z" />
+        <!-- Accent-live coral peak capping the tallest center bar -->
+        <path
+            android:fillColor="#E4574D"
+            android:pathData="M242,174 A14,14 0 1,1 270,174 A14,14 0 1,1 242,174 Z" />
+    </group>
+</vector>

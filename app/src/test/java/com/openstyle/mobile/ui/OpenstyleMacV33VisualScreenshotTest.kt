@@ -183,7 +183,7 @@ class OpenstyleMacV33VisualScreenshotTest {
                     container = container,
                     onStartRecord = {},
                     onImportAudio = {},
-                    onOpenDetail = {},
+                    onOpenDetail = { _, _ -> },
                     onOpenModels = {},
                 )
             }
@@ -193,7 +193,7 @@ class OpenstyleMacV33VisualScreenshotTest {
                     container = container,
                     onStartRecord = {},
                     onImportAudio = {},
-                    onOpenDetail = {},
+                    onOpenDetail = { _, _ -> },
                     onOpenModels = {},
                 )
             }
@@ -236,6 +236,20 @@ class OpenstyleMacV33VisualScreenshotTest {
                     initialSegments = detailSegments,
                     initialAutoFollowEnabled = false,
                     initialFirstVisibleItemIndex = 5,
+                    previewPlaybackState = activeWordPlayback,
+                    onBack = {},
+                )
+            }
+
+            capture(scenario, "screen_detail_search_light.png", ThemeMode.LIGHT) {
+                TranscriptDetailScreen(
+                    container = container,
+                    transcriptionId = detailId,
+                    initialSearchQuery = "micro-respiro",
+                    initialEntity = detailEntity,
+                    initialSegments = detailSegments,
+                    initialAutoFollowEnabled = false,
+                    initialFirstVisibleItemIndex = 4,
                     previewPlaybackState = activeWordPlayback,
                     onBack = {},
                 )
@@ -289,10 +303,10 @@ class OpenstyleMacV33VisualScreenshotTest {
             composeViewRef = cv
         }
 
-        // Let Room flows and Compose frames settle on the main looper
+        // Advance main looper by bounded virtual time (safe with infinite Compose pulse animations)
         repeat(6) {
-            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            Thread.sleep(60)
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(40))
+            Thread.sleep(50)
             scenario.onActivity {
                 val view = composeViewRef ?: return@onActivity
                 val wSpec = View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY)

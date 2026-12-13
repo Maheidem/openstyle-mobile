@@ -18,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.openstyle.mobile.MainActivity
 import com.openstyle.mobile.OpenstyleApp
+import com.openstyle.mobile.R
 import com.openstyle.mobile.asr.ChunkStatus
 import com.openstyle.mobile.asr.ChunkedTranscriber
 import com.openstyle.mobile.audio.AudioDecoder
@@ -99,13 +100,13 @@ class TranscriptionService : Service() {
             ACTION_PAUSE_LIVE -> {
                 app.container.liveRecorder.pause()
                 val liveId = app.container.liveRecorder.state.value.transcriptionId
-                updateNotification("Gravação pausada", "Toque para retomar ou finalizar", liveId, isLive = true)
+                updateNotification("Gravação pausada", "Toque para retomar ou finalizar", liveId, isLive = true, isPaused = true)
             }
 
             ACTION_RESUME_LIVE -> {
                 app.container.liveRecorder.resume()
                 val liveId = app.container.liveRecorder.state.value.transcriptionId
-                updateNotification("Gravando ao vivo", "Retomando captura...", liveId, isLive = true)
+                updateNotification("Gravando ao vivo", "Retomando captura...", liveId, isLive = true, isPaused = false)
             }
 
             ACTION_STOP_LIVE -> {
@@ -379,6 +380,11 @@ class TranscriptionService : Service() {
             TAG,
             "OPENSTYLE_TX_DONE id=$transcriptionId durMs=${summary.audioDurationMs} rtf=${String.format("%.3f", summary.rtf)} words=${summary.words.size}",
         )
+        notifyTranscriptionCompleted(
+            transcriptionId = transcriptionId,
+            title = current.title,
+            durationMs = summary.audioDurationMs,
+        )
     }
 
     private fun launchLiveRecording(app: OpenstyleApp, transcriptionId: String) {
@@ -427,7 +433,14 @@ class TranscriptionService : Service() {
                 threads = settings.threads,
                 keepAudioFiles = settings.keepAudioFiles,
                 onNotificationUpdate = { text ->
-                    updateNotification("Gravando ao vivo", text, transcriptionId, isLive = true)
+                    val pausedNow = app.container.liveRecorder.state.value.isPaused
+                    updateNotification(
+                        title = if (pausedNow) "Gravação pausada" else "Gravando ao vivo",
+                        text = text,
+                        transcriptionId = transcriptionId,
+                        isLive = true,
+                        isPaused = pausedNow,
+                    )
                 },
                 onFinished = {
                     stopSelfIfIdle()
@@ -498,6 +511,7 @@ class TranscriptionService : Service() {
         text: String,
         transcriptionId: String?,
         isLive: Boolean,
+        isPaused: Boolean = false,
     ): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -518,12 +532,24 @@ class TranscriptionService : Service() {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_openstyle)
             .setContentIntent(contentPi)
             .setOngoing(true)
             .setSilent(true)
 
         if (isLive) {
+            val toggleAction = if (isPaused) ACTION_RESUME_LIVE else ACTION_PAUSE_LIVE
+            val toggleLabel = if (isPaused) "Retomar" else "Pausar"
+            val toggleReqCode = if (isPaused) 3 else 4
+            val toggleIntent = Intent(this, TranscriptionService::class.java).apply { action = toggleAction }
+            val togglePi = PendingIntent.getService(
+                this,
+                toggleReqCode,
+                toggleIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, toggleLabel, togglePi)
+
             val stopIntent = Intent(this, TranscriptionService::class.java).apply { action = ACTION_STOP_LIVE }
             val stopPi = PendingIntent.getService(
                 this,
@@ -548,9 +574,57 @@ class TranscriptionService : Service() {
         return builder.build()
     }
 
-    private fun updateNotification(title: String, text: String, transcriptionId: String?, isLive: Boolean) {
+    private fun updateNotification(
+        title: String,
+        text: String,
+        transcriptionId: String?,
+        isLive: Boolean,
+        isPaused: Boolean = false,
+    ) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, buildNotification(title, text, transcriptionId, isLive))
+        nm.notify(NOTIFICATION_ID, buildNotification(title, text, transcriptionId, isLive, isPaused))
+    }
+
+    private fun notifyTranscriptionCompleted(
+        transcriptionId: String,
+        title: String,
+        durationMs: Long,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_ROUTE, "detail/$transcriptionId")
+        }
+        val contentPi = PendingIntent.getActivity(
+            this,
+            transcriptionId.hashCode(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val totalSec = (durationMs.coerceAtLeast(0L) / 1000L)
+        val durLabel = if (totalSec >= 3600L) {
+            String.format(java.util.Locale.US, "%d:%02d:%02d", totalSec / 3600L, (totalSec % 3600L) / 60L, totalSec % 60L)
+        } else {
+            String.format(java.util.Locale.US, "%02d:%02d", totalSec / 60L, totalSec % 60L)
+        }
+        val notif = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Transcrição concluída")
+            .setContentText("$title · $durLabel")
+            .setSmallIcon(R.drawable.ic_stat_openstyle)
+            .setContentIntent(contentPi)
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .build()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val doneId = NOTIFICATION_DONE_BASE_ID + (transcriptionId.hashCode() and 0x7FFF)
+        nm.notify(doneId, notif)
     }
 
     override fun onDestroy() {
@@ -563,6 +637,7 @@ class TranscriptionService : Service() {
         private const val TAG = "OpenstyleTxService"
         private const val CHANNEL_ID = "openstyle_transcription"
         private const val NOTIFICATION_ID = 2001
+        private const val NOTIFICATION_DONE_BASE_ID = 3000
 
         private const val ACTION_IMPORT_AUDIO = "com.openstyle.mobile.action.IMPORT_AUDIO"
         private const val ACTION_RETRANSCRIBE = "com.openstyle.mobile.action.RETRANSCRIBE"

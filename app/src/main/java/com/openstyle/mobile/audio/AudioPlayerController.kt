@@ -91,6 +91,11 @@ class AudioPlayerController(
         _state.update { it.copy(positionMs = clamped) }
     }
 
+    fun skipBy(deltaMs: Long) {
+        val target = (_state.value.positionMs + deltaMs).coerceIn(0L, _state.value.durationMs.coerceAtLeast(0L))
+        seekTo(target)
+    }
+
     fun cycleSpeed() {
         val next = when {
             _state.value.speed < 1.1f -> 1.25f

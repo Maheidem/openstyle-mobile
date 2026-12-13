@@ -49,6 +49,8 @@ import java.util.UUID
 class MainActivity : ComponentActivity() {
     private val pendingNavigationRoute = mutableStateOf<String?>(null)
     private val pendingSeekMs = mutableLongStateOf(-1L)
+    private val pendingRecordShortcut = mutableStateOf(false)
+    private val pendingImportShortcut = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,6 +102,49 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val triggerRecordFlow: () -> Unit = {
+                    val hasModel = container.modelDownloader.installedAsrModels().isNotEmpty()
+                    if (!hasModel) {
+                        navController.navigate("models") { launchSingleTop = true }
+                    } else {
+                        val hasMic = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasMic) {
+                            startLiveSession(container)
+                        } else {
+                            val perms = buildList {
+                                add(Manifest.permission.RECORD_AUDIO)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    add(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }.toTypedArray()
+                            micPermissionLauncher.launch(perms)
+                        }
+                    }
+                }
+
+                val recordShortcutFlag by pendingRecordShortcut
+                LaunchedEffect(recordShortcutFlag) {
+                    if (recordShortcutFlag) {
+                        pendingRecordShortcut.value = false
+                        triggerRecordFlow()
+                    }
+                }
+
+                val importShortcutFlag by pendingImportShortcut
+                LaunchedEffect(importShortcutFlag) {
+                    if (importShortcutFlag) {
+                        pendingImportShortcut.value = false
+                        if (container.modelDownloader.installedAsrModels().isNotEmpty()) {
+                            openDocLauncher.launch(arrayOf("audio/*", "application/ogg", "application/opus"))
+                        } else {
+                            navController.navigate("models") { launchSingleTop = true }
+                        }
+                    }
+                }
+
                 NavHost(
                     navController = navController,
                     startDestination = "library",
@@ -107,29 +152,18 @@ class MainActivity : ComponentActivity() {
                     composable("library") {
                         LibraryScreen(
                             container = container,
-                            onStartRecord = {
-                                val hasMic = ContextCompat.checkSelfPermission(
-                                    this@MainActivity,
-                                    Manifest.permission.RECORD_AUDIO,
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (hasMic) {
-                                    startLiveSession(container)
-                                } else {
-                                    val perms = buildList {
-                                        add(Manifest.permission.RECORD_AUDIO)
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                            add(Manifest.permission.POST_NOTIFICATIONS)
-                                        }
-                                    }.toTypedArray()
-                                    micPermissionLauncher.launch(perms)
-                                }
-                            },
+                            onStartRecord = triggerRecordFlow,
                             onImportAudio = {
                                 openDocLauncher.launch(arrayOf("audio/*", "application/ogg", "application/opus"))
                             },
-                            onOpenDetail = { id ->
+                            onOpenDetail = { id, searchQuery ->
                                 pendingSeekMs.longValue = -1L
-                                navController.navigate("detail/$id")
+                                val route = if (searchQuery.isBlank()) {
+                                    "detail/$id"
+                                } else {
+                                    "detail/$id?q=${Uri.encode(searchQuery)}"
+                                }
+                                navController.navigate(route)
                             },
                             onOpenModels = {
                                 navController.navigate("models")
@@ -145,6 +179,11 @@ class MainActivity : ComponentActivity() {
                         LiveRecordingScreen(
                             container = container,
                             transcriptionId = id,
+                            onKeepInBackground = {
+                                if (!navController.popBackStack("library", inclusive = false)) {
+                                    navController.navigate("library") { launchSingleTop = true }
+                                }
+                            },
                             onFinishedNavigateToDetail = { finishedId ->
                                 navController.navigate("detail/$finishedId") {
                                     popUpTo("library") { inclusive = false }
@@ -155,14 +194,22 @@ class MainActivity : ComponentActivity() {
                     }
 
                     composable(
-                        route = "detail/{id}",
-                        arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                        route = "detail/{id}?q={q}",
+                        arguments = listOf(
+                            navArgument("id") { type = NavType.StringType },
+                            navArgument("q") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                        ),
                     ) { entry ->
                         val id = entry.arguments?.getString("id") ?: return@composable
+                        val initialQuery = entry.arguments?.getString("q").orEmpty()
                         TranscriptDetailScreen(
                             container = container,
                             transcriptionId = id,
                             initialSeekMs = pendingSeekMs.longValue,
+                            initialSearchQuery = initialQuery,
                             onBack = {
                                 if (!navController.popBackStack()) {
                                     navController.navigate("library")
@@ -205,6 +252,18 @@ class MainActivity : ComponentActivity() {
         val seekExtra = intent.getLongExtra(EXTRA_SEEK_MS, -1L)
         if (seekExtra >= 0L) {
             pendingSeekMs.longValue = seekExtra
+        }
+
+        // Launcher long-press App Shortcuts
+        if (intent.action == ACTION_SHORTCUT_RECORD) {
+            intent.action = Intent.ACTION_MAIN
+            pendingRecordShortcut.value = true
+            return
+        }
+        if (intent.action == ACTION_SHORTCUT_IMPORT) {
+            intent.action = Intent.ACTION_MAIN
+            pendingImportShortcut.value = true
+            return
         }
 
         // Standard Android Share Sheet (WhatsApp, Telegram, Files, Voice Recorder)
@@ -381,5 +440,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_TITLE = "openstyle.EXTRA_TITLE"
         const val EXTRA_SEEK_MS = "openstyle.EXTRA_SEEK_MS"
         const val EXTRA_START_LIVE = "openstyle.EXTRA_START_LIVE"
+        const val ACTION_SHORTCUT_RECORD = "com.openstyle.mobile.action.SHORTCUT_RECORD"
+        const val ACTION_SHORTCUT_IMPORT = "com.openstyle.mobile.action.SHORTCUT_IMPORT"
     }
 }
