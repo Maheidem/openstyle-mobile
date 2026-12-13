@@ -46,3 +46,8 @@ target_link_libraries(openstyle_asr PRIVATE
     log
     android
 )
+
+# Google Play mandatory 16 KB page-size ELF alignment (Android 15+ / API 35+)
+target_link_options(openstyle_asr PRIVATE
+    "-Wl,-z,max-page-size=16384"
+)

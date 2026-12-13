@@ -16,6 +16,7 @@ captures/
 *.class
 *.jks
 *.keystore
+keystore.properties
 
 # Native dependency & benchmark artifacts
 third_party/transcribe.cpp/

@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Política de Privacidade — Openstyle Mobile</title>
+  <style>
+    :root {
+      --bg: #F6F7F9;
+      --card: #FFFFFF;
+      --fg: #1D2129;
+      --muted: #6E7685;
+      --border: #E5E7EB;
+      --accent: #2563EB;
+      --accent-bg: #EFF6FF;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #17181B;
+        --card: #1F2126;
+        --fg: #E8E9EB;
+        --muted: #9AA0AE;
+        --border: #2C2F36;
+        --accent: #60A5FA;
+        --accent-bg: #1E293B;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 20px 64px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      line-height: 1.65;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .mark {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: #1D2129;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .eyebrow {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    h1 {
+      margin: 4px 0 0;
+      font-size: 28px;
+      letter-spacing: -0.02em;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 18px;
+    }
+    .pill {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--accent-bg);
+      color: var(--accent);
+      margin-bottom: 12px;
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: 18px;
+    }
+    p, li {
+      color: var(--muted);
+      font-size: 15px;
+    }
+    strong { color: var(--fg); }
+    ul { padding-left: 20px; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    hr {
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 28px 0;
+    }
+    .footer {
+      font-size: 13px;
+      color: var(--muted);
+      text-align: center;
+      margin-top: 28px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="header">
+      <div class="mark" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <rect x="3" y="9" width="2.4" height="6" rx="1.2" fill="#FFFFFF"/>
+          <rect x="7" y="6" width="2.4" height="12" rx="1.2" fill="#FFFFFF"/>
+          <rect x="11" y="3.5" width="2.4" height="17" rx="1.2" fill="#FFFFFF"/>
+          <rect x="15" y="6.5" width="2.4" height="11" rx="1.2" fill="#FFFFFF"/>
+          <rect x="19" y="9" width="2.4" height="6" rx="1.2" fill="#FFFFFF"/>
+        </svg>
+      </div>
+      <div>
+        <div class="eyebrow">Openstyle Mobile · com.openstyle.mobile</div>
+        <h1>Política de Privacidade / Privacy Policy</h1>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="pill">Português (Brasil) · Atualizado em 13 de dezembro de 2026</div>
+      <h2>1. Processamento 100% local (sem nuvem)</h2>
+      <p>
+        O <strong>Openstyle Mobile</strong> foi projetado com privacidade como princípio fundamental.
+        Todo o áudio capturado pelo microfone ou importado/compartilhado de outros aplicativos
+        (como WhatsApp, Telegram ou Gravador de Voz) é decodificado e transcrito
+        <strong>exclusivamente no seu próprio aparelho</strong> usando modelos locais de reconhecimento de fala.
+      </p>
+      <p>
+        <strong>Não coletamos, não armazenamos em servidores externos, não vendemos e não compartilhamos</strong>
+        nenhum áudio, transcrição, identificador pessoal, dado de localização ou telemetria de uso.
+      </p>
+
+      <h2>2. Permissões utilizadas</h2>
+      <ul>
+        <li><strong>Microfone (<code>RECORD_AUDIO</code>) e Serviço em Primeiro Plano (<code>FOREGROUND_SERVICE_MICROPHONE</code>):</strong> usados exclusivamente quando você inicia uma gravação ao vivo, inclusive com a tela bloqueada, sempre acompanhados de uma notificação visível com botões para pausar ou finalizar imediatamente.</li>
+        <li><strong>Notificações (<code>POST_NOTIFICATIONS</code>):</strong> exibem o status da gravação ao vivo ou da transcrição local em segundo plano e avisam quando áudios longos terminam.</li>
+        <li><strong>Acesso à Internet (<code>INTERNET</code>):</strong> usado somente quando você escolhe baixar pesos de modelos públicos (arquivos <code>.gguf</code>) diretamente do repositório público <a href="https://huggingface.co" rel="noopener noreferrer">Hugging Face</a>, com verificação local de integridade SHA-256. Nenhum dado do usuário é enviado nessas requisições além dos cabeçalhos padrão HTTPS necessários para baixar o arquivo.</li>
+      </ul>
+
+      <h2>3. Armazenamento e exclusão de dados</h2>
+      <p>
+        Suas gravações e transcrições ficam salvas apenas no armazenamento interno privado do aplicativo
+        no seu dispositivo Android (<code>allowBackup="false"</code>). Você pode excluir qualquer transcrição
+        e seu áudio associado a qualquer momento dentro do app, desativar a opção de manter arquivos de áudio
+        em <strong>Modelos &amp; Ajustes</strong>, ou desinstalar o aplicativo para apagar todos os dados localmente.
+      </p>
+
+      <h2>4. Contato</h2>
+      <p>
+        Em caso de dúvidas sobre privacidade ou segurança, entre em contato com o desenvolvedor
+        (Marcos Heidemann) pelo e-mail:
+        <a href="mailto:maheidem+app@gmail.com">maheidem+app@gmail.com</a>.
+      </p>
+    </div>
+
+    <hr />
+
+    <div class="card">
+      <div class="pill">English · Last updated December 13, 2026</div>
+      <h2>1. 100% On-Device Processing (No Cloud)</h2>
+      <p>
+        <strong>Openstyle Mobile</strong> is built as a strictly local, privacy-first audio transcriber.
+        All microphone audio and imported/shared audio files (e.g., from WhatsApp, Telegram, or Voice Recorder)
+        are decoded and transcribed <strong>100% locally on your Android device</strong>.
+      </p>
+      <p>
+        We <strong>do not collect, transmit, store on external servers, sell, or share</strong> any audio
+        recordings, transcripts, personal identifiers, analytics, or advertising data.
+      </p>
+
+      <h2>2. Permissions Used</h2>
+      <ul>
+        <li><strong>Microphone (<code>RECORD_AUDIO</code>) &amp; Foreground Service (<code>FOREGROUND_SERVICE_MICROPHONE</code>):</strong> used solely when you start a live voice recording (including with the screen turned off), always displaying a persistent system notification with immediate Pause and Stop controls.</li>
+        <li><strong>Notifications (<code>POST_NOTIFICATIONS</code>):</strong> used to display active recording or local transcription progress and notify you when background transcription completes.</li>
+        <li><strong>Internet (<code>INTERNET</code>):</strong> used solely when you explicitly choose to download open-weights speech recognition models (<code>.gguf</code> files) directly from <a href="https://huggingface.co" rel="noopener noreferrer">Hugging Face</a>, verified locally via SHA-256.</li>
+      </ul>
+
+      <h2>3. Local Storage &amp; Data Deletion</h2>
+      <p>
+        All transcripts and optional audio files remain strictly in app-private storage on your device
+        (<code>allowBackup="false"</code>). You can delete individual items anytime inside the app, disable
+        audio file retention in <strong>Models &amp; Settings</strong>, or uninstall the app to permanently
+        erase all local data.
+      </p>
+
+      <h2>4. Contact</h2>
+      <p>
+        For privacy inquiries, contact the developer (Marcos Heidemann) at:
+        <a href="mailto:maheidem+app@gmail.com">maheidem+app@gmail.com</a>.
+      </p>
+    </div>
+
+    <div class="footer">
+      Openstyle Mobile · Desenvolvido por Marcos Heidemann · 100% Local &amp; Privado
+    </div>
+  </main>
+</body>
+</html>

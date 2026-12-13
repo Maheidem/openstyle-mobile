@@ -79,6 +79,10 @@ class ModelDownloader(
 
     fun fileFor(spec: ModelSpec): File = File(modelsDir, spec.fileName)
 
+    internal fun overrideStateForTest(modelId: String, state: ModelInstallState) {
+        _states.update { cur -> cur + (modelId to state) }
+    }
+
     fun fileForId(modelId: String): File? = specs.firstOrNull { it.id == modelId }?.let { fileFor(it) }
 
     fun isInstalled(modelId: String): Boolean {

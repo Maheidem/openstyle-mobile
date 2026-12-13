@@ -16,6 +16,7 @@ import com.openstyle.mobile.data.db.TranscriptionSource
 import com.openstyle.mobile.data.db.TranscriptionStatus
 import com.openstyle.mobile.data.prefs.ThemeMode
 import com.openstyle.mobile.model.ModelCatalog
+import com.openstyle.mobile.model.ModelInstallState
 import com.openstyle.mobile.ui.screens.detail.TranscriptDetailScreen
 import com.openstyle.mobile.ui.screens.library.LibraryScreen
 import com.openstyle.mobile.ui.screens.models.ModelsSettingsScreen
@@ -48,6 +49,15 @@ class OpenstyleMacV33VisualScreenshotTest {
     fun renderAllFourMacV33ScreensLightAndDark() {
         val app = RuntimeEnvironment.getApplication() as OpenstyleApp
         val container = app.container
+        val cohereQ8 = ModelCatalog.findById(ModelCatalog.ID_COHERE_Q8_0)!!
+        container.modelDownloader.overrideStateForTest(
+            ModelCatalog.ID_COHERE_Q8_0,
+            ModelInstallState.Installed(cohereQ8.expectedSizeBytes),
+        )
+        container.modelDownloader.overrideStateForTest(
+            ModelCatalog.ID_SILERO_VAD,
+            ModelInstallState.Installed(ModelCatalog.sileroVad.expectedSizeBytes),
+        )
 
         // Seed realistic PT-BR library items, including a multi-segment long recording with 10 ms word timestamps
         val detailId = "visual-detail-long"

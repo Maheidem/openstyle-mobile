@@ -302,9 +302,11 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?, container: AppContainer) {
         if (intent == null) return
 
-        intent.getStringExtra(EXTRA_THEME)?.let { themeWire ->
-            lifecycleScope.launch {
-                container.preferences.setThemeMode(ThemeMode.fromWire(themeWire))
+        if (BuildConfig.DEBUG) {
+            intent.getStringExtra(EXTRA_THEME)?.let { themeWire ->
+                lifecycleScope.launch {
+                    container.preferences.setThemeMode(ThemeMode.fromWire(themeWire))
+                }
             }
         }
 
@@ -344,29 +346,30 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Local file import hook (used by deterministic E2E verification)
-        val localImportPath = intent.getStringExtra(EXTRA_IMPORT_PATH)?.takeIf { it.isNotBlank() }
-        if (localImportPath != null) {
-            val source = intent.getStringExtra(EXTRA_SOURCE) ?: TranscriptionSource.IMPORT
-            val customTitle = intent.getStringExtra(EXTRA_TITLE)
-            importLocalFile(
-                sourceFile = File(localImportPath),
-                source = source,
-                customTitle = customTitle,
-                container = container,
-            )
-            return
-        }
-
-        // Start live recording directly (used by E2E verification after RECORD_AUDIO grant)
-        if (intent.getBooleanExtra(EXTRA_START_LIVE, false)) {
-            val hasMic = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.RECORD_AUDIO,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (hasMic) {
-                startLiveSession(container)
+        // Debug-only local file import & live start hooks (used by deterministic E2E verification)
+        if (BuildConfig.DEBUG) {
+            val localImportPath = intent.getStringExtra(EXTRA_IMPORT_PATH)?.takeIf { it.isNotBlank() }
+            if (localImportPath != null) {
+                val source = intent.getStringExtra(EXTRA_SOURCE) ?: TranscriptionSource.IMPORT
+                val customTitle = intent.getStringExtra(EXTRA_TITLE)
+                importLocalFile(
+                    sourceFile = File(localImportPath),
+                    source = source,
+                    customTitle = customTitle,
+                    container = container,
+                )
                 return
+            }
+
+            if (intent.getBooleanExtra(EXTRA_START_LIVE, false)) {
+                val hasMic = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMic) {
+                    startLiveSession(container)
+                    return
+                }
             }
         }
 
