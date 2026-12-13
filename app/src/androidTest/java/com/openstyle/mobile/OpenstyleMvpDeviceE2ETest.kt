@@ -34,8 +34,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.FixMethodOrder
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,10 +59,18 @@ class OpenstyleMvpDeviceE2ETest {
     private val testInputsDir: File
         get() = File(app.getExternalFilesDir(null), "test_inputs")
 
+    private var prevOnboardingCompleted: Boolean = false
+
+    @Before
+    fun captureInitialPreferences() = runBlocking {
+        prevOnboardingCompleted = app.container.preferences.settingsFlow.first().onboardingCompleted
+    }
+
     @After
     fun tearDownCleanSyntheticRecords() = runBlocking {
         cleanupSyntheticE2ERecords(app.container)
-        app.container.preferences.setOnboardingCompleted(false)
+        app.container.foregroundOverrideForTest = null
+        app.container.preferences.setOnboardingCompleted(prevOnboardingCompleted)
     }
 
     private suspend fun cleanupSyntheticE2ERecords(container: AppContainer) {
@@ -499,8 +509,90 @@ class OpenstyleMvpDeviceE2ETest {
             scenario.close()
             runBlocking {
                 cleanupSyntheticE2ERecords(container)
-                container.preferences.setOnboardingCompleted(false)
+                container.preferences.setOnboardingCompleted(prevOnboardingCompleted)
             }
+        }
+    }
+
+    @Test
+    fun test06_liveRecordingStopFromNotificationStopsForegroundServiceAndRemovesNotification2001() {
+        val container = app.container
+        val nm = app.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val txId = "e2e-live-notif-stop"
+        val doneNotifId = com.openstyle.mobile.service.TranscriptionService.completionNotificationId(txId)
+
+        runBlocking {
+            container.repository.delete(txId)
+            container.repository.create(
+                id = txId,
+                title = "Teste Notificação · Finalizar",
+                source = TranscriptionSource.LIVE,
+                status = TranscriptionStatus.RECORDING,
+                modelId = ModelCatalog.ID_COHERE_Q8_0,
+                modelLabel = "COHERE 2.0",
+                language = "pt",
+                cleanStyle = true,
+            )
+        }
+
+        // Simulate user finishing from the system notification while app is in background
+        container.foregroundOverrideForTest = false
+        try {
+            com.openstyle.mobile.service.TranscriptionService.startLiveRecording(app, txId)
+
+            var becameActive = false
+            val startDeadline = System.currentTimeMillis() + 6_000L
+            while (System.currentTimeMillis() < startDeadline) {
+                if (container.liveRecorder.isActive() && container.liveRecorder.state.value.elapsedMs >= 1_200L) {
+                    becameActive = true
+                    break
+                }
+                Thread.sleep(150)
+            }
+            assertTrue("Expected live recording to become active", becameActive)
+
+            val activeBeforeStop = nm.activeNotifications.any {
+                it.id == com.openstyle.mobile.service.TranscriptionService.NOTIFICATION_ID
+            }
+            assertTrue("Expected ongoing notification 2001 active during recording", activeBeforeStop)
+
+            // Trigger exact same Intent as tapping "Finalizar" on the system notification
+            com.openstyle.mobile.service.TranscriptionService.stopLiveRecording(app)
+
+            var stoppedCleanly = false
+            val stopDeadline = System.currentTimeMillis() + 12_000L
+            while (System.currentTimeMillis() < stopDeadline) {
+                if (!container.liveRecorder.isActive()) {
+                    stoppedCleanly = true
+                    break
+                }
+                Thread.sleep(150)
+            }
+            assertTrue("Expected LiveRecorder to finish within 12s", stoppedCleanly)
+            Thread.sleep(400)
+
+            val ongoingStillPresent = nm.activeNotifications.any {
+                it.id == com.openstyle.mobile.service.TranscriptionService.NOTIFICATION_ID
+            }
+            assertFalse("Ongoing notification 2001 MUST be removed after STOP_LIVE completes", ongoingStillPresent)
+
+            val savedNotif = nm.activeNotifications.firstOrNull { it.id == doneNotifId }
+            assertNotNull("Expected dismissible 'Gravação salva' notification when stopped in background", savedNotif)
+            val savedFlags = savedNotif!!.notification.flags
+            assertEquals(0, savedFlags and android.app.Notification.FLAG_ONGOING_EVENT)
+            assertTrue((savedFlags and android.app.Notification.FLAG_AUTO_CANCEL) != 0)
+
+            // Late PAUSE_LIVE must not resurrect notification 2001 or mutate idle recorder state
+            com.openstyle.mobile.service.TranscriptionService.pauseLiveRecording(app)
+            Thread.sleep(300)
+            assertFalse(container.liveRecorder.state.value.isPaused)
+            assertFalse(
+                nm.activeNotifications.any { it.id == com.openstyle.mobile.service.TranscriptionService.NOTIFICATION_ID },
+            )
+        } finally {
+            container.foregroundOverrideForTest = null
+            nm.cancel(doneNotifId)
+            runBlocking { cleanupSyntheticE2ERecords(container) }
         }
     }
 
@@ -583,6 +675,7 @@ class OpenstyleMvpDeviceE2ETest {
             "e2e-live-recovery-check",
             "e2e-live-demo",
             "e2e-visual-detail",
+            "e2e-live-notif-stop",
         )
     }
 }

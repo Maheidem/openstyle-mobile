@@ -23,6 +23,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.log10
@@ -68,6 +69,13 @@ data class UtteranceSlice(
     val startMs: Long,
     val endMs: Long,
     val pcmFloat: FloatArray,
+)
+
+data class LiveFinishResult(
+    val transcriptionId: String,
+    val completedOk: Boolean,
+    val title: String,
+    val durationMs: Long,
 )
 
 /**
@@ -439,11 +447,12 @@ class LiveRecorder(
     private val _state = MutableStateFlow(LiveRecordingState())
     val state: StateFlow<LiveRecordingState> = _state.asStateFlow()
 
+    private val sessionActive = AtomicBoolean(false)
     private val paused = AtomicBoolean(false)
     private val stopRequested = AtomicBoolean(false)
     private var sessionJob: Job? = null
 
-    fun isActive(): Boolean = sessionJob?.isActive == true
+    fun isActive(): Boolean = sessionActive.get()
 
     fun start(
         transcriptionId: String,
@@ -456,9 +465,9 @@ class LiveRecorder(
         threads: Int,
         keepAudioFiles: Boolean,
         onNotificationUpdate: (String) -> Unit,
-        onFinished: (String) -> Unit,
+        onFinished: (LiveFinishResult) -> Unit,
     ) {
-        if (sessionJob?.isActive == true) return
+        if (!sessionActive.compareAndSet(false, true)) return
         paused.set(false)
         stopRequested.set(false)
 
@@ -483,6 +492,9 @@ class LiveRecorder(
             var wavWriter: WavWriter? = null
             var audioRecord: AudioRecord? = null
             var totalAsrWallMs = 0L
+            var completedOk = false
+            var finalTitle = ""
+            var finalDurationForCallback = 0L
 
             fun enqueueFinal(slice: UtteranceSlice) {
                 highestClosedChunkIndex.accumulateAndGet(slice.chunkIndex) { prev, next -> max(prev, next) }
@@ -682,11 +694,11 @@ class LiveRecorder(
                             st.copy(elapsedMs = elapsed, waveformBars = nextBars)
                         }
                         val sec = elapsed / 1000L
-                        if (sec != lastNotifSec) {
+                        if (sec != lastNotifSec && !stopRequested.get() && !paused.get()) {
                             lastNotifSec = sec
                             val mm = sec / 60
                             val ss = sec % 60
-                            onNotificationUpdate(String.format("Gravando ao vivo · %02d:%02d", mm, ss))
+                            onNotificationUpdate(String.format(Locale.US, "%02d:%02d · Transcrição local ativa", mm, ss))
                         }
                     }
 
@@ -702,8 +714,8 @@ class LiveRecorder(
                 }
 
                 // Stopping: stop mic, flush trailing speech, close WAV, drain final ASR queue
-                _state.update { it.copy(isStopping = true) }
-                onNotificationUpdate("Finalizando último trecho...")
+                _state.update { it.copy(isPaused = false, isStopping = true) }
+                onNotificationUpdate("Transcrevendo último trecho...")
                 runCatching { rec.stop() }
                 detector.flushRemaining()?.let { slice ->
                     enqueueFinal(slice)
@@ -742,6 +754,9 @@ class LiveRecorder(
                             errorMessage = null,
                         ),
                     )
+                    completedOk = true
+                    finalTitle = currentEntity.title
+                    finalDurationForCallback = finalDurationMs
                 }
             } catch (t: Throwable) {
                 finalsClosed.set(true)
@@ -764,27 +779,40 @@ class LiveRecorder(
                 runCatching { audioRecord?.release() }
                 runCatching { wavWriter?.close() }
                 _state.value = LiveRecordingState()
+                sessionActive.set(false)
+                val result = LiveFinishResult(
+                    transcriptionId = transcriptionId,
+                    completedOk = completedOk,
+                    title = finalTitle,
+                    durationMs = finalDurationForCallback,
+                )
                 withContext(Dispatchers.Main) {
-                    onFinished(transcriptionId)
+                    onFinished(result)
                 }
             }
         }
     }
 
-    fun pause() {
-        paused.set(true)
-        _state.update { it.copy(isPaused = true) }
+    fun pause(): Boolean {
+        if (!sessionActive.get() || stopRequested.get()) return false
+        if (!paused.compareAndSet(false, true)) return false
+        _state.update { if (it.isRecording && !it.isStopping) it.copy(isPaused = true) else it }
+        return true
     }
 
-    fun resume() {
-        paused.set(false)
-        _state.update { it.copy(isPaused = false) }
+    fun resume(): Boolean {
+        if (!sessionActive.get() || stopRequested.get()) return false
+        if (!paused.compareAndSet(true, false)) return false
+        _state.update { if (it.isRecording && !it.isStopping) it.copy(isPaused = false) else it }
+        return true
     }
 
-    fun stop() {
-        stopRequested.set(true)
+    fun stop(): Boolean {
+        if (!sessionActive.get()) return false
+        if (!stopRequested.compareAndSet(false, true)) return false
         paused.set(false)
-        _state.update { it.copy(isPaused = false, isStopping = true) }
+        _state.update { if (it.isRecording) it.copy(isPaused = false, isStopping = true) else it }
+        return true
     }
 
     @SuppressLint("MissingPermission")

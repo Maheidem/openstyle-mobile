@@ -1,8 +1,10 @@
 package com.openstyle.mobile
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import com.openstyle.mobile.asr.AsrEngineManager
 import com.openstyle.mobile.audio.LiveRecorder
 import com.openstyle.mobile.data.db.OpenstyleDatabase
@@ -15,9 +17,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 class AppContainer(context: Context) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val startedActivities = AtomicInteger(0)
+
+    @Volatile
+    var foregroundOverrideForTest: Boolean? = null
+
+    val isAppInForeground: Boolean
+        get() = foregroundOverrideForTest ?: (startedActivities.get() > 0)
+
+    internal fun onActivityStarted() {
+        startedActivities.incrementAndGet()
+    }
+
+    internal fun onActivityStopped() {
+        startedActivities.updateAndGet { (it - 1).coerceAtLeast(0) }
+    }
 
     val totalRamBytes: Long = run {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -57,6 +76,21 @@ class OpenstyleApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        registerActivityLifecycleCallbacks(
+            object : ActivityLifecycleCallbacks {
+                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+                override fun onActivityStarted(activity: Activity) {
+                    container.onActivityStarted()
+                }
+                override fun onActivityResumed(activity: Activity) = Unit
+                override fun onActivityPaused(activity: Activity) = Unit
+                override fun onActivityStopped(activity: Activity) {
+                    container.onActivityStopped()
+                }
+                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+                override fun onActivityDestroyed(activity: Activity) = Unit
+            },
+        )
         container.appScope.launch(Dispatchers.IO) {
             container.repository.recoverInterruptedOnStartup()
         }

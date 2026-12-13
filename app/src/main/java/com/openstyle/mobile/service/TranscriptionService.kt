@@ -43,6 +43,7 @@ class TranscriptionService : Service() {
     private var queueConsumerStarted = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var activeFileJobCount = 0
+    private var isForegroundActive = false
 
     private sealed interface FileWorkItem {
         val transcriptionId: String
@@ -98,19 +99,51 @@ class TranscriptionService : Service() {
             }
 
             ACTION_PAUSE_LIVE -> {
-                app.container.liveRecorder.pause()
-                val liveId = app.container.liveRecorder.state.value.transcriptionId
-                updateNotification("Gravação pausada", "Toque para retomar ou finalizar", liveId, isLive = true, isPaused = true)
+                if (app.container.liveRecorder.pause()) {
+                    val liveId = app.container.liveRecorder.state.value.transcriptionId
+                    updateNotification(
+                        title = "Gravação pausada",
+                        text = "Toque para retomar ou finalizar",
+                        transcriptionId = liveId,
+                        isLive = true,
+                        isPaused = true,
+                        isStopping = false,
+                    )
+                } else if (!app.container.liveRecorder.isActive()) {
+                    stopSelfIfIdle()
+                }
             }
 
             ACTION_RESUME_LIVE -> {
-                app.container.liveRecorder.resume()
-                val liveId = app.container.liveRecorder.state.value.transcriptionId
-                updateNotification("Gravando ao vivo", "Retomando captura...", liveId, isLive = true, isPaused = false)
+                if (app.container.liveRecorder.resume()) {
+                    val liveId = app.container.liveRecorder.state.value.transcriptionId
+                    updateNotification(
+                        title = "Gravando ao vivo",
+                        text = "Retomando captura...",
+                        transcriptionId = liveId,
+                        isLive = true,
+                        isPaused = false,
+                        isStopping = false,
+                    )
+                } else if (!app.container.liveRecorder.isActive()) {
+                    stopSelfIfIdle()
+                }
             }
 
             ACTION_STOP_LIVE -> {
-                app.container.liveRecorder.stop()
+                val liveId = app.container.liveRecorder.state.value.transcriptionId
+                if (app.container.liveRecorder.stop()) {
+                    updateNotification(
+                        title = "Finalizando gravação",
+                        text = "Transcrevendo último trecho...",
+                        transcriptionId = liveId,
+                        isLive = true,
+                        isPaused = false,
+                        isStopping = true,
+                    )
+                } else if (!app.container.liveRecorder.isActive()) {
+                    stopSelfIfIdle()
+                }
             }
 
             ACTION_CANCEL_JOB -> {
@@ -433,18 +466,40 @@ class TranscriptionService : Service() {
                 threads = settings.threads,
                 keepAudioFiles = settings.keepAudioFiles,
                 onNotificationUpdate = { text ->
-                    val pausedNow = app.container.liveRecorder.state.value.isPaused
-                    updateNotification(
-                        title = if (pausedNow) "Gravação pausada" else "Gravando ao vivo",
-                        text = text,
-                        transcriptionId = transcriptionId,
-                        isLive = true,
-                        isPaused = pausedNow,
-                    )
+                    serviceScope.launch(Dispatchers.Main.immediate) {
+                        if (!isForegroundActive || !app.container.liveRecorder.isActive()) return@launch
+                        val st = app.container.liveRecorder.state.value
+                        val title = when {
+                            st.isStopping -> "Finalizando gravação"
+                            st.isPaused -> "Gravação pausada"
+                            else -> "Gravando ao vivo"
+                        }
+                        updateNotification(
+                            title = title,
+                            text = text,
+                            transcriptionId = transcriptionId,
+                            isLive = true,
+                            isPaused = st.isPaused,
+                            isStopping = st.isStopping,
+                        )
+                    }
                 },
-                onFinished = {
-                    stopSelfIfIdle()
+                onFinished = { result ->
+                    handleLiveFinished(result)
                 },
+            )
+        }
+    }
+
+    internal fun handleLiveFinished(result: com.openstyle.mobile.audio.LiveFinishResult) {
+        val app = application as OpenstyleApp
+        stopSelfIfIdle()
+        if (result.completedOk && !app.container.isAppInForeground) {
+            notifyTranscriptionCompleted(
+                transcriptionId = result.transcriptionId,
+                title = result.title.ifBlank { "Gravação ao vivo" },
+                durationMs = result.durationMs,
+                isLiveRecording = true,
             )
         }
     }
@@ -454,6 +509,7 @@ class TranscriptionService : Service() {
             ?: app.container.modelDownloader.installedAsrModels().firstOrNull()
 
     private fun startForegroundWithType(notification: Notification, includeMicrophone: Boolean) {
+        isForegroundActive = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val type = if (includeMicrophone) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
@@ -469,9 +525,22 @@ class TranscriptionService : Service() {
     private fun stopSelfIfIdle() {
         val app = application as OpenstyleApp
         if (activeFileJobCount == 0 && !app.container.liveRecorder.isActive()) {
+            isForegroundActive = false
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIFICATION_ID)
             stopSelf()
+        } else if (activeFileJobCount > 0 && !app.container.liveRecorder.isActive() && isForegroundActive) {
+            startForegroundWithType(
+                notification = buildNotification(
+                    title = "Openstyle Mobile",
+                    text = "Transcrevendo áudio em segundo plano...",
+                    transcriptionId = null,
+                    isLive = false,
+                ),
+                includeMicrophone = false,
+            )
         }
     }
 
@@ -506,12 +575,13 @@ class TranscriptionService : Service() {
         }
     }
 
-    private fun buildNotification(
+    internal fun buildNotification(
         title: String,
         text: String,
         transcriptionId: String?,
         isLive: Boolean,
         isPaused: Boolean = false,
+        isStopping: Boolean = false,
     ): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -537,7 +607,9 @@ class TranscriptionService : Service() {
             .setOngoing(true)
             .setSilent(true)
 
-        if (isLive) {
+        if (isLive && isStopping) {
+            builder.setProgress(0, 0, true)
+        } else if (isLive) {
             val toggleAction = if (isPaused) ACTION_RESUME_LIVE else ACTION_PAUSE_LIVE
             val toggleLabel = if (isPaused) "Retomar" else "Pausar"
             val toggleReqCode = if (isPaused) 3 else 4
@@ -580,15 +652,23 @@ class TranscriptionService : Service() {
         transcriptionId: String?,
         isLive: Boolean,
         isPaused: Boolean = false,
+        isStopping: Boolean = false,
     ) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, buildNotification(title, text, transcriptionId, isLive, isPaused))
+        serviceScope.launch(Dispatchers.Main.immediate) {
+            if (!isForegroundActive) return@launch
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(
+                NOTIFICATION_ID,
+                buildNotification(title, text, transcriptionId, isLive, isPaused, isStopping),
+            )
+        }
     }
 
     private fun notifyTranscriptionCompleted(
         transcriptionId: String,
         title: String,
         durationMs: Long,
+        isLiveRecording: Boolean = false,
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -613,9 +693,11 @@ class TranscriptionService : Service() {
         } else {
             String.format(java.util.Locale.US, "%02d:%02d", totalSec / 60L, totalSec % 60L)
         }
+        val contentTitle = if (isLiveRecording) "Gravação salva" else "Transcrição concluída"
+        val contentText = if (isLiveRecording) "$title · $durLabel · Toque para abrir" else "$title · $durLabel"
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Transcrição concluída")
-            .setContentText("$title · $durLabel")
+            .setContentTitle(contentTitle)
+            .setContentText(contentText)
             .setSmallIcon(R.drawable.ic_stat_openstyle)
             .setContentIntent(contentPi)
             .setOngoing(false)
@@ -623,12 +705,17 @@ class TranscriptionService : Service() {
             .setSilent(true)
             .build()
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val doneId = NOTIFICATION_DONE_BASE_ID + (transcriptionId.hashCode() and 0x7FFF)
+        val doneId = completionNotificationId(transcriptionId)
         nm.notify(doneId, notif)
     }
 
     override fun onDestroy() {
+        isForegroundActive = false
         releaseWakeLock()
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIFICATION_ID)
+        }
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -636,8 +723,11 @@ class TranscriptionService : Service() {
     companion object {
         private const val TAG = "OpenstyleTxService"
         private const val CHANNEL_ID = "openstyle_transcription"
-        private const val NOTIFICATION_ID = 2001
-        private const val NOTIFICATION_DONE_BASE_ID = 3000
+        internal const val NOTIFICATION_ID = 2001
+        internal const val NOTIFICATION_DONE_BASE_ID = 3000
+
+        internal fun completionNotificationId(transcriptionId: String): Int =
+            NOTIFICATION_DONE_BASE_ID + (transcriptionId.hashCode() and 0x7FFF)
 
         private const val ACTION_IMPORT_AUDIO = "com.openstyle.mobile.action.IMPORT_AUDIO"
         private const val ACTION_RETRANSCRIBE = "com.openstyle.mobile.action.RETRANSCRIBE"
