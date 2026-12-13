@@ -19,6 +19,8 @@ import com.openstyle.mobile.model.ModelCatalog
 import com.openstyle.mobile.ui.screens.detail.TranscriptDetailScreen
 import com.openstyle.mobile.ui.screens.library.LibraryScreen
 import com.openstyle.mobile.ui.screens.models.ModelsSettingsScreen
+import com.openstyle.mobile.ui.screens.onboarding.OnboardingScreen
+import com.openstyle.mobile.ui.screens.onboarding.OnboardingStep
 import com.openstyle.mobile.ui.screens.record.LiveRecordingScreen
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
 import kotlinx.coroutines.flow.first
@@ -271,6 +273,47 @@ class OpenstyleMacV33VisualScreenshotTest {
                 ModelsSettingsScreen(
                     container = container,
                     onBack = {},
+                )
+            }
+
+            capture(scenario, "screen_models_advanced_light.png", ThemeMode.LIGHT) {
+                ModelsSettingsScreen(
+                    container = container,
+                    onBack = {},
+                    initialExpandedFamilyId = ModelCatalog.FAMILY_ID_COHERE_2,
+                    initialDiagnosticsExpanded = true,
+                )
+            }
+
+            capture(scenario, "screen_onboarding_welcome_light.png", ThemeMode.LIGHT) {
+                OnboardingScreen(
+                    container = container,
+                    initialStep = OnboardingStep.WELCOME,
+                    onFinish = {},
+                )
+            }
+
+            capture(scenario, "screen_onboarding_model_light.png", ThemeMode.LIGHT) {
+                OnboardingScreen(
+                    container = container,
+                    initialStep = OnboardingStep.MODEL,
+                    onFinish = {},
+                )
+            }
+
+            capture(scenario, "screen_onboarding_permissions_light.png", ThemeMode.LIGHT) {
+                OnboardingScreen(
+                    container = container,
+                    initialStep = OnboardingStep.PERMISSIONS,
+                    onFinish = {},
+                )
+            }
+
+            capture(scenario, "screen_onboarding_ready_light.png", ThemeMode.LIGHT) {
+                OnboardingScreen(
+                    container = container,
+                    initialStep = OnboardingStep.TRY_AND_READY,
+                    onFinish = {},
                 )
             }
         }

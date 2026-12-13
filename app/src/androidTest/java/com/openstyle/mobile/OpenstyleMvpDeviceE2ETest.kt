@@ -26,6 +26,8 @@ import com.openstyle.mobile.model.ModelInstallState
 import com.openstyle.mobile.ui.screens.detail.TranscriptDetailScreen
 import com.openstyle.mobile.ui.screens.library.LibraryScreen
 import com.openstyle.mobile.ui.screens.models.ModelsSettingsScreen
+import com.openstyle.mobile.ui.screens.onboarding.OnboardingScreen
+import com.openstyle.mobile.ui.screens.onboarding.OnboardingStep
 import com.openstyle.mobile.ui.screens.record.LiveRecordingScreen
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
 import kotlinx.coroutines.flow.first
@@ -58,6 +60,7 @@ class OpenstyleMvpDeviceE2ETest {
     @After
     fun tearDownCleanSyntheticRecords() = runBlocking {
         cleanupSyntheticE2ERecords(app.container)
+        app.container.preferences.setOnboardingCompleted(false)
     }
 
     private suspend fun cleanupSyntheticE2ERecords(container: AppContainer) {
@@ -457,6 +460,31 @@ class OpenstyleMvpDeviceE2ETest {
                 )
             }
 
+            captureScreen(scenario, "screen_models_advanced_light.png", ThemeMode.LIGHT) {
+                ModelsSettingsScreen(
+                    container = container,
+                    onBack = {},
+                    initialExpandedFamilyId = ModelCatalog.FAMILY_ID_COHERE_2,
+                    initialDiagnosticsExpanded = true,
+                )
+            }
+
+            captureScreen(scenario, "screen_onboarding_welcome_light.png", ThemeMode.LIGHT) {
+                OnboardingScreen(
+                    container = container,
+                    initialStep = OnboardingStep.WELCOME,
+                    onFinish = {},
+                )
+            }
+
+            captureScreen(scenario, "screen_onboarding_model_light.png", ThemeMode.LIGHT) {
+                OnboardingScreen(
+                    container = container,
+                    initialStep = OnboardingStep.MODEL,
+                    onFinish = {},
+                )
+            }
+
             captureScreen(scenario, "screen_detail_dark.png", ThemeMode.DARK) {
                 TranscriptDetailScreen(
                     container = container,
@@ -469,7 +497,10 @@ class OpenstyleMvpDeviceE2ETest {
             }
         } finally {
             scenario.close()
-            runBlocking { cleanupSyntheticE2ERecords(container) }
+            runBlocking {
+                cleanupSyntheticE2ERecords(container)
+                container.preferences.setOnboardingCompleted(false)
+            }
         }
     }
 

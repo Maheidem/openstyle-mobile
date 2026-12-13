@@ -673,7 +673,10 @@ fun TranscriptDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             if (current.modelLabel.isNotBlank()) {
-                                PassiveBadge(text = current.modelLabel, showDot = true)
+                                PassiveBadge(
+                                    text = ModelCatalog.friendlyDisplayLabel(current.modelLabel),
+                                    showDot = true,
+                                )
                             }
                             NeutralBadge(text = current.language.uppercase(Locale.US))
                             NeutralBadge(text = if (current.cleanStyle) "CLEAN" else "VERBATIM")
@@ -1093,8 +1096,14 @@ fun TranscriptDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column {
-                            Text(spec.title, fontFamily = UrbanistFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.foreground)
-                            Text(spec.subtitle, fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = colors.mutedForeground)
+                            val rowTitle = if (spec.isDefaultVariant) {
+                                spec.title
+                            } else {
+                                "${spec.title} · ${spec.quantizationCode}"
+                            }
+                            val rowSubtitle = if (spec.isDefaultVariant) spec.subtitle else spec.variantTitle
+                            Text(rowTitle, fontFamily = UrbanistFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.foreground)
+                            Text(rowSubtitle, fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = colors.mutedForeground)
                         }
                         if (selected) PassiveBadge("ATIVO")
                     }

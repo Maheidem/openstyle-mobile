@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 enum class ThemeMode(val wireValue: String, val label: String) {
-    LIGHT("light", "Papel Claro"),
+    LIGHT("light", "Claro"),
     DARK("dark", "Escuro"),
     SYSTEM("system", "Sistema");
 
@@ -30,6 +30,7 @@ data class UserSettings(
     val threads: Int = 4,
     val keepAudioFiles: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val onboardingCompleted: Boolean = false,
 )
 
 private val Context.openstyleDataStore: DataStore<Preferences> by preferencesDataStore(name = "openstyle_prefs")
@@ -45,16 +46,18 @@ class AppPreferences(
         val THREADS = intPreferencesKey("threads")
         val KEEP_AUDIO = booleanPreferencesKey("keep_audio_files")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     }
 
     val settingsFlow: Flow<UserSettings> = context.openstyleDataStore.data.map { prefs ->
         UserSettings(
             activeModelId = prefs[Keys.ACTIVE_MODEL_ID] ?: defaultModelId,
-            language = prefs[Keys.LANGUAGE] ?: "auto",
+            language = prefs[Keys.LANGUAGE] ?: ModelCatalog.defaultLanguageForLocale(),
             cleanStyle = prefs[Keys.CLEAN_STYLE] ?: true,
             threads = (prefs[Keys.THREADS] ?: 4).coerceIn(2, 6),
             keepAudioFiles = prefs[Keys.KEEP_AUDIO] ?: true,
             themeMode = ThemeMode.fromWire(prefs[Keys.THEME_MODE]),
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
         )
     }
 
@@ -80,5 +83,9 @@ class AppPreferences(
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.openstyleDataStore.edit { it[Keys.THEME_MODE] = mode.wireValue }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.openstyleDataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
     }
 }

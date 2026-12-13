@@ -26,9 +26,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,8 +43,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +58,7 @@ import com.openstyle.mobile.data.prefs.ThemeMode
 import com.openstyle.mobile.data.prefs.UserSettings
 import com.openstyle.mobile.model.ModelCatalog
 import com.openstyle.mobile.model.ModelDownloader
+import com.openstyle.mobile.model.ModelFamily
 import com.openstyle.mobile.model.ModelInstallState
 import com.openstyle.mobile.model.ModelSpec
 import com.openstyle.mobile.ui.components.EditorialButton
@@ -75,6 +82,9 @@ import java.util.Locale
 fun ModelsSettingsScreen(
     container: AppContainer,
     onBack: () -> Unit,
+    onOpenOnboarding: () -> Unit = {},
+    initialExpandedFamilyId: String? = null,
+    initialDiagnosticsExpanded: Boolean = false,
 ) {
     val colors = OpenstyleTheme.colors
     val scope = rememberCoroutineScope()
@@ -85,14 +95,18 @@ fun ModelsSettingsScreen(
     )
     val engineState by container.asrEngineManager.runtimeState.collectAsState()
 
-    val visibleModels = remember(installStates) {
-        ModelCatalog.visibleAsrModels(installStates)
+    val recommendedFamily = remember(container.totalRamBytes) {
+        ModelCatalog.recommendedFamily(container.totalRamBytes)
     }
     val vadState = installStates[ModelCatalog.ID_SILERO_VAD] ?: ModelInstallState.NotInstalled
     val ramGb = container.totalRamBytes / (1024.0 * 1024.0 * 1024.0)
     val ramTier = if (container.totalRamBytes >= 9_500_000_000L) "FAIXA 12 GB+" else "FAIXA 8 GB"
     val usedBytes = remember(installStates) { container.modelDownloader.totalInstalledBytes() }
     val freeBytes = remember(installStates) { ModelDownloader.defaultAvailableBytes(container.modelsDir) }
+
+    var diagnosticsExpanded by remember(initialDiagnosticsExpanded) {
+        mutableStateOf(initialDiagnosticsExpanded)
+    }
 
     Scaffold(
         containerColor = colors.background,
@@ -125,142 +139,48 @@ fun ModelsSettingsScreen(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
-                MonoEyebrow("MOTOR LOCAL · TRANSCRIBE.CPP ${container.asrEngineManager.libraryVersion()}")
+                MonoEyebrow("100% LOCAL · SEM NUVEM")
                 Spacer(modifier = Modifier.height(6.dp))
                 PageHeader(
                     title = "Modelos",
-                    subtitle = "Pesos GGUF executados 100% no aparelho com timestamps nativos de 10 ms.",
+                    subtitle = "Escolha seu modelo de transcrição. Todo o processamento acontece no seu aparelho.",
                 )
-            }
-
-            item(key = "device_diag") {
-                EditorialCard(padding = PaddingValues(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MonoEyebrow("HARDWARE DETECTADO")
-                        PassiveBadge(text = ramTier)
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column {
-                            Text(
-                                text = String.format(Locale.US, "%.1f GB", ramGb),
-                                fontFamily = SpaceGroteskFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 24.sp,
-                                color = colors.foreground,
-                            )
-                            MonoEyebrow("RAM ÚTIL")
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = ModelCatalog.formatBytes(usedBytes),
-                                fontFamily = SpaceGroteskFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 24.sp,
-                                color = colors.foreground,
-                            )
-                            MonoEyebrow("EM MODELOS")
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = ModelCatalog.formatBytes(freeBytes),
-                                fontFamily = SpaceGroteskFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 24.sp,
-                                color = colors.foreground,
-                            )
-                            MonoEyebrow("LIVRES")
-                        }
-                    }
-
-                    if (engineState.loadedModelPath != null) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        HorizontalDivider(thickness = 1.dp, color = colors.border)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                MonoEyebrow("CARREGADO EM RAM", color = colors.accentPassiveInk)
-                                Text(
-                                    text = "${ModelCatalog.findById(engineState.loadedModelId ?: "")?.shortLabel ?: "ASR"} · ${engineState.loadedThreads}T",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
-                                    color = colors.foreground,
-                                )
-                            }
-                            EditorialButton(
-                                text = "Liberar RAM",
-                                onClick = {
-                                    scope.launch { container.asrEngineManager.unloadIfIdle() }
-                                },
-                                style = EditorialButtonStyle.OUTLINE,
-                                enabled = !engineState.isBusy,
-                            )
-                        }
-                    }
-                }
             }
 
             item(key = "catalog_eyebrow") {
-                MonoEyebrow("FAMÍLIA COHERE TRANSCRIBE 2.0")
+                MonoEyebrow("MODELOS DE TRANSCRIÇÃO")
             }
 
-            items(visibleModels, key = { it.id }) { spec ->
-                val state = installStates[spec.id] ?: ModelInstallState.NotInstalled
-                val isSelected = settings.activeModelId == spec.id
-                val isRecommended = container.recommendedModelId == spec.id
+            items(ModelCatalog.families, key = { it.id }) { family ->
+                val variants = remember(family.id, installStates) {
+                    ModelCatalog.visibleVariantsForFamily(family, installStates)
+                }
+                val effectiveSpec = remember(family.id, settings.activeModelId, installStates) {
+                    ModelCatalog.effectiveSpecForFamily(family, settings.activeModelId, installStates)
+                }
+                val effectiveState = installStates[effectiveSpec.id] ?: ModelInstallState.NotInstalled
+                val isSelected = settings.activeModelId in family.variantIds
+                val isRecommended = recommendedFamily.id == family.id
 
-                ModelSpecCard(
-                    spec = spec,
-                    state = state,
+                ModelFamilyCard(
+                    family = family,
+                    effectiveSpec = effectiveSpec,
+                    effectiveState = effectiveState,
+                    variants = variants,
+                    installStates = installStates,
+                    activeModelId = settings.activeModelId,
                     isSelected = isSelected,
                     isRecommended = isRecommended,
-                    onDownload = { container.modelDownloader.startDownload(spec.id) },
-                    onCancel = { container.modelDownloader.cancelDownload(spec.id) },
-                    onSelect = {
-                        scope.launch { container.preferences.setActiveModelId(spec.id) }
+                    initialAdvancedExpanded = initialExpandedFamilyId == family.id,
+                    onDownload = { specId -> container.modelDownloader.startDownload(specId) },
+                    onCancel = { specId -> container.modelDownloader.cancelDownload(specId) },
+                    onSelect = { specId ->
+                        scope.launch { container.preferences.setActiveModelId(specId) }
                     },
-                    onDelete = {
-                        scope.launch { container.modelDownloader.deleteModel(spec.id) }
+                    onDelete = { specId ->
+                        scope.launch { container.modelDownloader.deleteModel(specId) }
                     },
                 )
-            }
-
-            item(key = "vad_helper") {
-                EditorialCard(padding = PaddingValues(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            MonoEyebrow("DETECTOR DE VOZ PRÉ-ASR")
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Silero VAD v6.2 (${ModelCatalog.formatBytes(ModelCatalog.sileroVad.expectedSizeBytes)})",
-                                fontFamily = UrbanistFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 14.sp,
-                                color = colors.foreground,
-                            )
-                        }
-                        when (vadState) {
-                            is ModelInstallState.Installed -> PassiveBadge("PRONTO", showDot = true)
-                            is ModelInstallState.Downloading -> NeutralBadge("BAIXANDO...")
-                            else -> NeutralBadge("AUTOMÁTICO")
-                        }
-                    }
-                }
             }
 
             item(key = "settings_section") {
@@ -340,19 +260,6 @@ fun ModelsSettingsScreen(
                     HorizontalDivider(thickness = 1.dp, color = colors.border)
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    MonoEyebrow("THREADS DE CPU (4T RECOMENDADO)")
-                    Spacer(modifier = Modifier.height(8.dp))
-                    SegmentedControl(
-                        options = listOf(2 to "2T · Frio", 4 to "4T · Ideal", 6 to "6T · Pico"),
-                        selected = settings.threads,
-                        onSelect = { t -> scope.launch { container.preferences.setThreads(t) } },
-                        monoLabels = true,
-                    )
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    HorizontalDivider(thickness = 1.dp, color = colors.border)
-                    Spacer(modifier = Modifier.height(14.dp))
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -394,6 +301,210 @@ fun ModelsSettingsScreen(
                         selected = settings.themeMode,
                         onSelect = { mode -> scope.launch { container.preferences.setThemeMode(mode) } },
                     )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(thickness = 1.dp, color = colors.border)
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenOnboarding)
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Rever guia de configuração inicial",
+                                fontFamily = UrbanistFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp,
+                                color = colors.foreground,
+                            )
+                            Text(
+                                text = "Revisar idioma, modelo, permissões e teste de voz.",
+                                fontFamily = UrbanistFamily,
+                                fontSize = 12.sp,
+                                color = colors.mutedForeground,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = "Abrir guia inicial",
+                            tint = colors.mutedForeground,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            item(key = "advanced_diagnostics") {
+                Spacer(modifier = Modifier.height(4.dp))
+                EditorialCard(padding = PaddingValues(16.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { diagnosticsExpanded = !diagnosticsExpanded },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Tune,
+                                    contentDescription = null,
+                                    tint = colors.mutedForeground,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                MonoEyebrow("DIAGNÓSTICO & MOTOR AVANÇADO")
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "${String.format(Locale.US, "%.1f GB", ramGb)} RAM · ${settings.threads}T · ${ModelCatalog.formatBytes(usedBytes)} em modelos",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 11.sp,
+                                color = colors.mutedForeground,
+                            )
+                        }
+                        Icon(
+                            imageVector = if (diagnosticsExpanded) {
+                                Icons.Outlined.KeyboardArrowUp
+                            } else {
+                                Icons.Outlined.KeyboardArrowDown
+                            },
+                            contentDescription = if (diagnosticsExpanded) "Recolher" else "Expandir",
+                            tint = colors.mutedForeground,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    if (diagnosticsExpanded) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(thickness = 1.dp, color = colors.border)
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MonoEyebrow("HARDWARE DETECTADO")
+                            PassiveBadge(text = ramTier)
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column {
+                                Text(
+                                    text = String.format(Locale.US, "%.1f GB", ramGb),
+                                    fontFamily = SpaceGroteskFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 22.sp,
+                                    color = colors.foreground,
+                                )
+                                MonoEyebrow("RAM ÚTIL")
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = ModelCatalog.formatBytes(usedBytes),
+                                    fontFamily = SpaceGroteskFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 22.sp,
+                                    color = colors.foreground,
+                                )
+                                MonoEyebrow("EM MODELOS")
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = ModelCatalog.formatBytes(freeBytes),
+                                    fontFamily = SpaceGroteskFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 22.sp,
+                                    color = colors.foreground,
+                                )
+                                MonoEyebrow("LIVRES")
+                            }
+                        }
+
+                        if (engineState.loadedModelPath != null) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            HorizontalDivider(thickness = 1.dp, color = colors.border)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    MonoEyebrow("CARREGADO EM RAM", color = colors.accentPassiveInk)
+                                    Text(
+                                        text = "${ModelCatalog.findById(engineState.loadedModelId ?: "")?.technicalLabel ?: "ASR"} · ${engineState.loadedThreads}T",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 11.sp,
+                                        color = colors.foreground,
+                                    )
+                                }
+                                EditorialButton(
+                                    text = "Liberar RAM",
+                                    onClick = {
+                                        scope.launch { container.asrEngineManager.unloadIfIdle() }
+                                    },
+                                    style = EditorialButtonStyle.OUTLINE,
+                                    enabled = !engineState.isBusy,
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(thickness = 1.dp, color = colors.border)
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        MonoEyebrow("THREADS DE CPU (4T RECOMENDADO)")
+                        Spacer(modifier = Modifier.height(8.dp))
+                        SegmentedControl(
+                            options = listOf(2 to "2T · Frio", 4 to "4T · Ideal", 6 to "6T · Pico"),
+                            selected = settings.threads,
+                            onSelect = { t -> scope.launch { container.preferences.setThreads(t) } },
+                            monoLabels = true,
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(thickness = 1.dp, color = colors.border)
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                MonoEyebrow("DETECTOR DE VOZ PRÉ-ASR")
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Silero VAD v6.2 (${ModelCatalog.formatBytes(ModelCatalog.sileroVad.expectedSizeBytes)})",
+                                    fontFamily = UrbanistFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.5.sp,
+                                    color = colors.foreground,
+                                )
+                            }
+                            when (vadState) {
+                                is ModelInstallState.Installed -> PassiveBadge("PRONTO", showDot = true)
+                                is ModelInstallState.Downloading -> NeutralBadge("BAIXANDO...")
+                                else -> NeutralBadge("AUTOMÁTICO")
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        MonoEyebrow("MOTOR · TRANSCRIBE.CPP ${container.asrEngineManager.libraryVersion()}")
+                    }
                 }
             }
 
@@ -403,18 +514,26 @@ fun ModelsSettingsScreen(
 }
 
 @Composable
-private fun ModelSpecCard(
-    spec: ModelSpec,
-    state: ModelInstallState,
+private fun ModelFamilyCard(
+    family: ModelFamily,
+    effectiveSpec: ModelSpec,
+    effectiveState: ModelInstallState,
+    variants: List<ModelSpec>,
+    installStates: Map<String, ModelInstallState>,
+    activeModelId: String,
     isSelected: Boolean,
     isRecommended: Boolean,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-    onSelect: () -> Unit,
-    onDelete: () -> Unit,
+    initialAdvancedExpanded: Boolean,
+    onDownload: (String) -> Unit,
+    onCancel: (String) -> Unit,
+    onSelect: (String) -> Unit,
+    onDelete: (String) -> Unit,
 ) {
     val colors = OpenstyleTheme.colors
-    val isInstalled = state is ModelInstallState.Installed
+    val isInstalled = effectiveState is ModelInstallState.Installed
+    var advancedExpanded by remember(family.id, initialAdvancedExpanded) {
+        mutableStateOf(initialAdvancedExpanded)
+    }
 
     EditorialCard(
         highlighted = isSelected && isInstalled,
@@ -429,9 +548,12 @@ private fun ModelSpecCard(
                 if (isRecommended) {
                     PassiveBadge("RECOMENDADO", showDot = true)
                 } else {
-                    NeutralBadge(spec.badge)
+                    NeutralBadge(family.badge)
                 }
-                NeutralBadge(ModelCatalog.formatBytes(spec.expectedSizeBytes))
+                NeutralBadge(ModelCatalog.formatBytes(effectiveSpec.expectedSizeBytes))
+                if (!effectiveSpec.isDefaultVariant) {
+                    NeutralBadge(effectiveSpec.quantizationCode)
+                }
             }
             if (isInstalled && isSelected) {
                 PassiveBadge("ATIVO")
@@ -440,7 +562,7 @@ private fun ModelSpecCard(
 
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = spec.title,
+            text = family.title,
             fontFamily = SpaceGroteskFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 21.sp,
@@ -449,14 +571,14 @@ private fun ModelSpecCard(
             color = colors.foreground,
         )
         Text(
-            text = spec.subtitle,
+            text = family.subtitle,
             fontFamily = JetBrainsMonoFamily,
             fontSize = 11.sp,
             color = colors.mutedForeground,
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = spec.description,
+            text = family.description,
             fontFamily = UrbanistFamily,
             fontSize = 13.sp,
             lineHeight = 19.sp,
@@ -470,16 +592,16 @@ private fun ModelSpecCard(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 MonoEyebrow("QUALIDADE PT-BR")
-                FiveDotMeter(filled = spec.qualityDots)
+                FiveDotMeter(filled = effectiveSpec.qualityDots)
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 MonoEyebrow("VELOCIDADE")
-                FiveDotMeter(filled = spec.speedDots)
+                FiveDotMeter(filled = effectiveSpec.speedDots)
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 MonoEyebrow("RAM MÍN.")
                 Text(
-                    text = "${spec.minRamGb} GB+",
+                    text = "${effectiveSpec.minRamGb} GB+",
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 11.sp,
                     color = colors.foreground,
@@ -488,11 +610,11 @@ private fun ModelSpecCard(
         }
 
         Spacer(modifier = Modifier.height(14.dp))
-        when (state) {
+        when (effectiveState) {
             is ModelInstallState.NotInstalled -> {
                 EditorialButton(
-                    text = "Baixar (${ModelCatalog.formatBytes(spec.expectedSizeBytes)})",
-                    onClick = onDownload,
+                    text = "Baixar (${ModelCatalog.formatBytes(effectiveSpec.expectedSizeBytes)})",
+                    onClick = { onDownload(effectiveSpec.id) },
                     style = EditorialButtonStyle.OUTLINE,
                     modifier = Modifier.fillMaxWidth(),
                     leadingIcon = {
@@ -502,16 +624,20 @@ private fun ModelSpecCard(
             }
 
             is ModelInstallState.Downloading -> {
-                EditorialProgressBar(progress = state.progress)
+                EditorialProgressBar(progress = effectiveState.progress)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val speedStr = if (state.bytesPerSec > 0L) " · ${ModelCatalog.formatBytes(state.bytesPerSec)}/s" else ""
+                    val speedStr = if (effectiveState.bytesPerSec > 0L) {
+                        " · ${ModelCatalog.formatBytes(effectiveState.bytesPerSec)}/s"
+                    } else {
+                        ""
+                    }
                     Text(
-                        text = "${ModelCatalog.formatBytes(state.downloadedBytes)} / ${ModelCatalog.formatBytes(state.totalBytes)}$speedStr",
+                        text = "${ModelCatalog.formatBytes(effectiveState.downloadedBytes)} / ${ModelCatalog.formatBytes(effectiveState.totalBytes)}$speedStr",
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 10.sp,
                         color = colors.accentPassiveInk,
@@ -522,7 +648,7 @@ private fun ModelSpecCard(
                         fontWeight = FontWeight.Medium,
                         fontSize = 12.sp,
                         color = colors.destructive,
-                        modifier = Modifier.clickable(onClick = onCancel),
+                        modifier = Modifier.clickable { onCancel(effectiveSpec.id) },
                     )
                 }
             }
@@ -541,7 +667,7 @@ private fun ModelSpecCard(
                 ) {
                     EditorialButton(
                         text = if (isSelected) "Selecionado" else "Usar este modelo",
-                        onClick = onSelect,
+                        onClick = { onSelect(effectiveSpec.id) },
                         style = if (isSelected) EditorialButtonStyle.SECONDARY else EditorialButtonStyle.PRIMARY,
                         modifier = Modifier.weight(1f),
                         leadingIcon = if (isSelected) {
@@ -551,7 +677,7 @@ private fun ModelSpecCard(
                         },
                     )
                     IconButton(
-                        onClick = onDelete,
+                        onClick = { onDelete(effectiveSpec.id) },
                         modifier = Modifier
                             .size(42.dp)
                             .clip(CircleShape)
@@ -569,7 +695,7 @@ private fun ModelSpecCard(
 
             is ModelInstallState.Failed -> {
                 Text(
-                    text = state.message,
+                    text = effectiveState.message,
                     fontFamily = UrbanistFamily,
                     fontSize = 12.sp,
                     color = colors.destructive,
@@ -577,11 +703,236 @@ private fun ModelSpecCard(
                 Spacer(modifier = Modifier.height(8.dp))
                 EditorialButton(
                     text = "Tentar baixar novamente",
-                    onClick = onDownload,
+                    onClick = { onDownload(effectiveSpec.id) },
                     style = EditorialButtonStyle.DESTRUCTIVE_OUTLINE,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
+
+        if (variants.size > 1) {
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(thickness = 1.dp, color = colors.border)
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { advancedExpanded = !advancedExpanded }
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Avançado · Quantização",
+                    fontFamily = UrbanistFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
+                    color = colors.mutedForeground,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = if (effectiveSpec.isDefaultVariant) "Padrão" else effectiveSpec.quantizationCode,
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 10.5.sp,
+                        color = colors.mutedForeground,
+                    )
+                    Icon(
+                        imageVector = if (advancedExpanded) {
+                            Icons.Outlined.KeyboardArrowUp
+                        } else {
+                            Icons.Outlined.KeyboardArrowDown
+                        },
+                        contentDescription = if (advancedExpanded) "Recolher quantizações" else "Expandir quantizações",
+                        tint = colors.mutedForeground,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            if (advancedExpanded) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Por padrão o Openstyle usa Q8_0 (maior fidelidade e ~3× mais rápida em ARM). Troque apenas se precisar economizar espaço.",
+                    fontFamily = UrbanistFamily,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = colors.mutedForeground,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    variants.forEach { variant ->
+                        QuantizationVariantRow(
+                            spec = variant,
+                            state = installStates[variant.id] ?: ModelInstallState.NotInstalled,
+                            isActive = activeModelId == variant.id,
+                            onDownload = { onDownload(variant.id) },
+                            onCancel = { onCancel(variant.id) },
+                            onSelect = { onSelect(variant.id) },
+                            onDelete = { onDelete(variant.id) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuantizationVariantRow(
+    spec: ModelSpec,
+    state: ModelInstallState,
+    isActive: Boolean,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = OpenstyleTheme.colors
+    val isInstalled = state is ModelInstallState.Installed
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isActive && isInstalled) colors.accentPassiveBg else colors.background)
+            .border(
+                BorderStroke(1.dp, if (isActive && isInstalled) colors.accentPassiveBorder else colors.border),
+                RoundedCornerShape(10.dp),
+            )
+            .padding(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = spec.variantTitle,
+                        fontFamily = UrbanistFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.5.sp,
+                        color = colors.foreground,
+                    )
+                    Text(
+                        text = ModelCatalog.formatBytes(spec.expectedSizeBytes),
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 10.sp,
+                        color = colors.mutedForeground,
+                    )
+                }
+                if (spec.variantDescription.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = spec.variantDescription,
+                        fontFamily = UrbanistFamily,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = colors.mutedForeground,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            when (state) {
+                is ModelInstallState.NotInstalled -> {
+                    Text(
+                        text = "Baixar",
+                        fontFamily = UrbanistFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp,
+                        color = colors.accentPassiveInk,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.accentPassiveBg)
+                            .border(1.dp, colors.accentPassiveBorder, RoundedCornerShape(999.dp))
+                            .clickable(onClick = onDownload)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+
+                is ModelInstallState.Installed -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (isActive) {
+                            PassiveBadge("ATIVO")
+                        } else {
+                            Text(
+                                text = "Usar",
+                                fontFamily = UrbanistFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                color = colors.foreground,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(colors.card)
+                                    .border(1.dp, colors.border, RoundedCornerShape(999.dp))
+                                    .clickable(onClick = onSelect)
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "Remover ${spec.quantizationCode}",
+                                tint = colors.destructive,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+
+                is ModelInstallState.Downloading -> {
+                    Text(
+                        text = "Cancelar",
+                        fontFamily = UrbanistFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        color = colors.destructive,
+                        modifier = Modifier.clickable(onClick = onCancel),
+                    )
+                }
+
+                is ModelInstallState.Verifying -> {
+                    NeutralBadge("VERIFICANDO")
+                }
+
+                is ModelInstallState.Failed -> {
+                    Text(
+                        text = "Tentar",
+                        fontFamily = UrbanistFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        color = colors.destructive,
+                        modifier = Modifier.clickable(onClick = onDownload),
+                    )
+                }
+            }
+        }
+
+        if (state is ModelInstallState.Downloading) {
+            Spacer(modifier = Modifier.height(8.dp))
+            EditorialProgressBar(progress = state.progress)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "${ModelCatalog.formatBytes(state.downloadedBytes)} / ${ModelCatalog.formatBytes(state.totalBytes)}",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 10.sp,
+                color = colors.accentPassiveInk,
+            )
         }
     }
 }

@@ -12,11 +12,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavType
@@ -33,6 +38,7 @@ import com.openstyle.mobile.service.TranscriptionService
 import com.openstyle.mobile.ui.screens.detail.TranscriptDetailScreen
 import com.openstyle.mobile.ui.screens.library.LibraryScreen
 import com.openstyle.mobile.ui.screens.models.ModelsSettingsScreen
+import com.openstyle.mobile.ui.screens.onboarding.OnboardingScreen
 import com.openstyle.mobile.ui.screens.record.LiveRecordingScreen
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
 import kotlinx.coroutines.Dispatchers
@@ -60,19 +66,36 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent, container)
 
         setContent {
-            val settings by container.preferences.settingsFlow.collectAsState(
-                initial = UserSettings(container.recommendedModelId),
-            )
+            val settingsState by container.preferences.settingsFlow.collectAsState(initial = null)
+            val settings = settingsState
+
+            if (settings == null) {
+                OpenstyleTheme {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(OpenstyleTheme.colors.background),
+                    )
+                }
+                return@setContent
+            }
 
             OpenstyleTheme(themeMode = settings.themeMode) {
                 val navController = rememberNavController()
                 val routeTarget by pendingNavigationRoute
+                val startDestination = remember {
+                    if (settings.onboardingCompleted) "library" else "onboarding?replay=false"
+                }
 
                 LaunchedEffect(routeTarget) {
                     val target = routeTarget ?: return@LaunchedEffect
                     pendingNavigationRoute.value = null
                     if (target == "library") {
-                        navController.popBackStack("library", inclusive = false)
+                        if (!navController.popBackStack("library", inclusive = false)) {
+                            navController.navigate("library") {
+                                launchSingleTop = true
+                            }
+                        }
                     } else {
                         navController.navigate(target) {
                             launchSingleTop = true
@@ -147,8 +170,39 @@ class MainActivity : ComponentActivity() {
 
                 NavHost(
                     navController = navController,
-                    startDestination = "library",
+                    startDestination = startDestination,
                 ) {
+                    composable(
+                        route = "onboarding?replay={replay}",
+                        arguments = listOf(
+                            navArgument("replay") {
+                                type = NavType.BoolType
+                                defaultValue = false
+                            },
+                        ),
+                    ) { entry ->
+                        val isReplay = entry.arguments?.getBoolean("replay") ?: false
+                        OnboardingScreen(
+                            container = container,
+                            isReplay = isReplay,
+                            onFinish = {
+                                if (isReplay) {
+                                    if (!navController.popBackStack()) {
+                                        navController.navigate("library") {
+                                            popUpTo("onboarding?replay={replay}") { inclusive = true }
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                } else {
+                                    navController.navigate("library") {
+                                        popUpTo("onboarding?replay={replay}") { inclusive = true }
+                                        launchSingleTop = true
+                                    }
+                                }
+                            },
+                        )
+                    }
+
                     composable("library") {
                         LibraryScreen(
                             container = container,
@@ -224,6 +278,11 @@ class MainActivity : ComponentActivity() {
                             onBack = {
                                 if (!navController.popBackStack()) {
                                     navController.navigate("library")
+                                }
+                            },
+                            onOpenOnboarding = {
+                                navController.navigate("onboarding?replay=true") {
+                                    launchSingleTop = true
                                 }
                             },
                         )

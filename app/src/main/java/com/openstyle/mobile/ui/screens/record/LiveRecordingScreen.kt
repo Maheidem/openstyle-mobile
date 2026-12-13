@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.openstyle.mobile.AppContainer
 import com.openstyle.mobile.audio.LivePartialDraft
 import com.openstyle.mobile.data.db.TranscriptionStatus
+import com.openstyle.mobile.model.ModelCatalog
 import com.openstyle.mobile.service.TranscriptionService
 import com.openstyle.mobile.ui.components.DashedEmptyState
 import com.openstyle.mobile.ui.components.EditorialButton
@@ -188,7 +189,11 @@ fun LiveRecordingScreen(
                     )
                 }
                 val modelBadge = buildString {
-                    append(liveState.activeModelLabel.ifBlank { entity?.modelLabel ?: "COHERE 2.0" })
+                    append(
+                        ModelCatalog.friendlyDisplayLabel(
+                            liveState.activeModelLabel.ifBlank { entity?.modelLabel ?: "COHERE 2.0" },
+                        ),
+                    )
                     append(" · ")
                     append((liveState.language.ifBlank { entity?.language ?: "auto" }).uppercase(Locale.US))
                 }

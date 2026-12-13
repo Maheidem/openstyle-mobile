@@ -22,9 +22,14 @@ class ModelCatalogAndDownloaderTest {
     val tempFolder = TemporaryFolder()
 
     @Test
-    fun recommendsQ8For12GbAndQ4For8Gb() {
+    fun recommendsQ8DefaultAcrossAllRamTiersAndFriendlyLabels() {
         assertEquals(ModelCatalog.ID_COHERE_Q8_0, ModelCatalog.recommendedDefaultModelId(11_400_000_000L))
-        assertEquals(ModelCatalog.ID_COHERE_Q4_K_M, ModelCatalog.recommendedDefaultModelId(7_800_000_000L))
+        assertEquals(ModelCatalog.ID_COHERE_NANO_Q8_0, ModelCatalog.recommendedDefaultModelId(7_800_000_000L))
+        assertEquals(2, ModelCatalog.families.size)
+        assertEquals("COHERE 2.0", ModelCatalog.friendlyDisplayLabel("COHERE 2.0 Q8_0"))
+        assertEquals("COHERE 2.0 NANO", ModelCatalog.friendlyDisplayLabel("COHERE 2.0 NANO Q8_0"))
+        assertEquals("COHERE 2.0 · Q4", ModelCatalog.friendlyDisplayLabel("COHERE 2.0 Q4_K_M"))
+        assertEquals("COHERE 2.0 · Q5", ModelCatalog.friendlyDisplayLabel("COHERE 2.0 Q5_K_M"))
     }
 
     @Test

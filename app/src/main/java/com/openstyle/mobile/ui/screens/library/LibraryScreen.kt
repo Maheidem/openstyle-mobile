@@ -102,20 +102,6 @@ fun LibraryScreen(
         container.repository.observeAll(searchQuery)
     }.collectAsState(initial = emptyList())
 
-    val liveCount = remember(transcriptions) {
-        transcriptions.count { it.source == TranscriptionSource.LIVE }
-    }
-    val importedCount = remember(transcriptions) {
-        transcriptions.count { it.source != TranscriptionSource.LIVE }
-    }
-    val filteredTranscriptions = remember(transcriptions, selectedFilter) {
-        when (selectedFilter) {
-            LibraryFilter.ALL -> transcriptions
-            LibraryFilter.LIVE -> transcriptions.filter { it.source == TranscriptionSource.LIVE }
-            LibraryFilter.IMPORTED -> transcriptions.filter { it.source != TranscriptionSource.LIVE }
-        }
-    }
-
     val liveState by container.liveRecorder.state.collectAsState()
     val settings by container.preferences.settingsFlow.collectAsState(
         initial = com.openstyle.mobile.data.prefs.UserSettings(container.recommendedModelId),
@@ -334,7 +320,16 @@ fun LibraryScreen(
                 }
             }
 
-            if (transcriptions.isNotEmpty() || selectedFilter != LibraryFilter.ALL) {
+            val allItems = transcriptions
+            val liveCount = allItems.count { it.source == TranscriptionSource.LIVE }
+            val importedCount = allItems.count { it.source != TranscriptionSource.LIVE }
+            val filteredTranscriptions = when (selectedFilter) {
+                LibraryFilter.ALL -> allItems
+                LibraryFilter.LIVE -> allItems.filter { it.source == TranscriptionSource.LIVE }
+                LibraryFilter.IMPORTED -> allItems.filter { it.source != TranscriptionSource.LIVE }
+            }
+
+            if (allItems.isNotEmpty() || selectedFilter != LibraryFilter.ALL) {
                 item(key = "filter_pills") {
                     Row(
                         modifier = Modifier
@@ -344,7 +339,7 @@ fun LibraryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val filterItems = listOf(
-                            Triple(LibraryFilter.ALL, "Todos", transcriptions.size),
+                            Triple(LibraryFilter.ALL, "Todos", allItems.size),
                             Triple(LibraryFilter.LIVE, "Ao vivo", liveCount),
                             Triple(LibraryFilter.IMPORTED, "Importados", importedCount),
                         )
@@ -533,7 +528,7 @@ private fun TranscriptionListCard(
 
         Spacer(modifier = Modifier.height(10.dp))
         val meta = buildString {
-            if (item.modelLabel.isNotBlank()) append(item.modelLabel)
+            if (item.modelLabel.isNotBlank()) append(ModelCatalog.friendlyDisplayLabel(item.modelLabel))
             if (item.language.isNotBlank()) {
                 if (isNotEmpty()) append(" · ")
                 append(item.language.uppercase(Locale.US))
