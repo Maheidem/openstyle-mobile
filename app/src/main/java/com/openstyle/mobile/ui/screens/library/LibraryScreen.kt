@@ -1,5 +1,6 @@
 package com.openstyle.mobile.ui.screens.library
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,25 +28,38 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -75,9 +89,11 @@ import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
 import com.openstyle.mobile.ui.theme.SpaceGroteskFamily
 import com.openstyle.mobile.ui.theme.UrbanistFamily
+import com.openstyle.mobile.util.TranscriptShareExporter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private enum class LibraryFilter {
     ALL,
@@ -97,6 +113,12 @@ fun LibraryScreen(
     val haptics = rememberOpenstyleHaptics()
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
+    var selectionMode by remember { mutableStateOf(false) }
+    val selectedIds = remember { mutableStateListOf<String>() }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     val transcriptions by remember(searchQuery) {
         container.repository.observeAll(searchQuery)
@@ -115,8 +137,65 @@ fun LibraryScreen(
             ?: ModelCatalog.asrModels.firstOrNull { installStates[it.id] is ModelInstallState.Installed }
     }
 
+    val allItems = transcriptions
+    val liveCount = allItems.count { it.source == TranscriptionSource.LIVE }
+    val importedCount = allItems.count { it.source != TranscriptionSource.LIVE }
+    val filteredTranscriptions = when (selectedFilter) {
+        LibraryFilter.ALL -> allItems
+        LibraryFilter.LIVE -> allItems.filter { it.source == TranscriptionSource.LIVE }
+        LibraryFilter.IMPORTED -> allItems.filter { it.source != TranscriptionSource.LIVE }
+    }
+
+    fun exitSelection() {
+        selectionMode = false
+        selectedIds.clear()
+    }
+
+    LaunchedEffect(filteredTranscriptions.isEmpty(), selectionMode) {
+        if (selectionMode && filteredTranscriptions.isEmpty()) exitSelection()
+    }
+
+    BackHandler(enabled = selectionMode) {
+        haptics.tick()
+        exitSelection()
+    }
+
+    fun deleteSelected() {
+        val ids = selectedIds.toList()
+        if (ids.isEmpty()) return
+        scope.launch {
+            ids.forEach { container.repository.delete(it) }
+            snackbarHostState.showSnackbar(
+                if (ids.size == 1) "1 gravação excluída." else "${ids.size} gravações excluídas.",
+            )
+            exitSelection()
+        }
+    }
+
+    fun shareSelected() {
+        val entities = filteredTranscriptions.filter { it.id in selectedIds }
+        if (entities.isEmpty()) return
+        scope.launch {
+            var shared = 0
+            var skipped = 0
+            entities.forEach { entity ->
+                if (TranscriptShareExporter.shareTranscript(context, entity)) shared++ else skipped++
+            }
+            snackbarHostState.showSnackbar(
+                buildString {
+                    append(if (shared == 1) "1 transcrição compartilhada." else "$shared transcrições compartilhadas.")
+                    if (skipped > 0) {
+                        append(if (skipped == 1) " 1 sem texto foi ignorada." else " $skipped sem texto foram ignoradas.")
+                    }
+                },
+            )
+            exitSelection()
+        }
+    }
+
     Scaffold(
         containerColor = colors.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             Column(
                 modifier = Modifier
@@ -131,6 +210,40 @@ fun LibraryScreen(
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (selectionMode) {
+                        EditorialButton(
+                            text = "Excluir",
+                            onClick = {
+                                haptics.confirm()
+                                showDeleteDialog = true
+                            },
+                            style = EditorialButtonStyle.DESTRUCTIVE_OUTLINE,
+                            modifier = Modifier.weight(1f),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                        )
+                        EditorialButton(
+                            text = "Compartilhar",
+                            onClick = {
+                                haptics.confirm()
+                                shareSelected()
+                            },
+                            style = EditorialButtonStyle.OUTLINE,
+                            modifier = Modifier.weight(1f),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                        )
+                    } else {
                     EditorialButton(
                         text = if (liveState.isRecording) "Voltar à gravação" else "Gravar ao vivo",
                         onClick = {
@@ -162,6 +275,7 @@ fun LibraryScreen(
                             )
                         },
                     )
+                    }
                 }
             }
         },
@@ -174,7 +288,55 @@ fun LibraryScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "header") {
+            item(key = if (selectionMode) "selection_toolbar" else "header") {
+                if (selectionMode) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    haptics.tick()
+                                    exitSelection()
+                                },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Fechar seleção",
+                                    tint = colors.foreground,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            MonoEyebrow(
+                                text = if (selectedIds.size == 1) "1 SELECIONADO" else "${selectedIds.size} SELECIONADOS",
+                                color = colors.accentPassiveInk,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                selectedIds.clear()
+                                selectedIds.addAll(
+                                    filteredTranscriptions
+                                        .filter { !TranscriptionStatus.isInProgress(it.status) }
+                                        .map { it.id },
+                                )
+                            },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SelectAll,
+                                contentDescription = "Selecionar todos",
+                                tint = colors.foreground,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -226,12 +388,15 @@ fun LibraryScreen(
                         )
                     }
                 }
+                }
 
-                Spacer(modifier = Modifier.height(14.dp))
-                PageHeader(
-                    title = "Biblioteca",
-                    subtitle = "Gravações ao vivo e áudios importados transcritos localmente no aparelho.",
-                )
+                if (!selectionMode) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    PageHeader(
+                        title = "Biblioteca",
+                        subtitle = "Gravações ao vivo e áudios importados transcritos localmente no aparelho.",
+                    )
+                }
             }
 
             item(key = "search") {
@@ -320,15 +485,6 @@ fun LibraryScreen(
                 }
             }
 
-            val allItems = transcriptions
-            val liveCount = allItems.count { it.source == TranscriptionSource.LIVE }
-            val importedCount = allItems.count { it.source != TranscriptionSource.LIVE }
-            val filteredTranscriptions = when (selectedFilter) {
-                LibraryFilter.ALL -> allItems
-                LibraryFilter.LIVE -> allItems.filter { it.source == TranscriptionSource.LIVE }
-                LibraryFilter.IMPORTED -> allItems.filter { it.source != TranscriptionSource.LIVE }
-            }
-
             if (allItems.isNotEmpty() || selectedFilter != LibraryFilter.ALL) {
                 item(key = "filter_pills") {
                     Row(
@@ -410,7 +566,28 @@ fun LibraryScreen(
                 items(filteredTranscriptions, key = { it.id }) { item ->
                     TranscriptionListCard(
                         item = item,
-                        onClick = { onOpenDetail(item.id, searchQuery.trim()) },
+                        selectionMode = selectionMode,
+                        selected = item.id in selectedIds,
+                        onClick = {
+                            if (selectionMode) {
+                                haptics.tick()
+                                if (!selectedIds.remove(item.id)) selectedIds.add(item.id)
+                            } else {
+                                onOpenDetail(item.id, searchQuery.trim())
+                            }
+                        },
+                        onLongPress = {
+                            if (TranscriptionStatus.isInProgress(item.status)) {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Aguarde a transcrição terminar para selecionar.")
+                                }
+                            } else {
+                                haptics.tick()
+                                selectionMode = true
+                                selectedIds.clear()
+                                selectedIds.add(item.id)
+                            }
+                        },
                     )
                 }
             }
@@ -420,12 +597,59 @@ fun LibraryScreen(
             }
         }
     }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            containerColor = colors.card,
+            title = {
+                Text(
+                    text = "Excluir gravações?",
+                    color = colors.foreground,
+                    fontFamily = SpaceGroteskFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp,
+                )
+            },
+            text = {
+                Text(
+                    text = if (selectedIds.size == 1) {
+                        "A gravação selecionada e seu áudio serão excluídos do aparelho."
+                    } else {
+                        "As ${selectedIds.size} gravações selecionadas e seus áudios serão excluídos do aparelho."
+                    },
+                    color = colors.mutedForeground,
+                    fontFamily = UrbanistFamily,
+                    fontSize = 13.5.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        haptics.confirm()
+                        deleteSelected()
+                    },
+                ) {
+                    Text("Excluir", color = colors.destructive, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text("Cancelar", color = colors.mutedForeground)
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun TranscriptionListCard(
     item: TranscriptionEntity,
+    selectionMode: Boolean,
+    selected: Boolean,
     onClick: () -> Unit,
+    onLongPress: () -> Unit,
 ) {
     val colors = OpenstyleTheme.colors
     val isInProgress = TranscriptionStatus.isInProgress(item.status)
@@ -437,9 +661,10 @@ private fun TranscriptionListCard(
     }
 
     EditorialCard(
-        highlighted = isInProgress && !isLiveActive,
+        highlighted = selected || (isInProgress && !isLiveActive),
         liveHighlighted = isLiveActive,
         onClick = onClick,
+        onLongClick = onLongPress,
         padding = PaddingValues(16.dp),
     ) {
         Row(
@@ -451,6 +676,29 @@ private fun TranscriptionListCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (selectionMode) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) colors.accentPassiveInk else Color.Transparent)
+                            .border(
+                                1.dp,
+                                if (selected) colors.accentPassiveInk else colors.border,
+                                CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = colors.background,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
+                }
                 when {
                     isLiveActive -> LiveBadge(text = sourceLabel, showDot = true)
                     isInProgress -> PassiveBadge(text = sourceLabel, showDot = true)

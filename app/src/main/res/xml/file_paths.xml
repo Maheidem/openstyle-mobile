@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Transcripts shared from the library: cache/shared_md/*.md only -->
+    <cache-path name="shared_md" path="shared_md/" />
+</paths>
