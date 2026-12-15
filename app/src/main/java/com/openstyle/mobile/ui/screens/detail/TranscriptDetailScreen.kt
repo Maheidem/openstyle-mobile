@@ -9,12 +9,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -103,15 +106,14 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -120,6 +122,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -136,6 +139,8 @@ import com.openstyle.mobile.AppContainer
 import com.openstyle.mobile.asr.WordTimestamp
 import com.openstyle.mobile.audio.AudioPlayerController
 import com.openstyle.mobile.audio.PlaybackState
+import com.openstyle.mobile.audio.WaveformEnvelope
+import com.openstyle.mobile.audio.WaveformPeakExtractor
 import com.openstyle.mobile.data.db.TagCodec
 import com.openstyle.mobile.data.db.TranscriptSegmentEntity
 import com.openstyle.mobile.data.db.TranscriptionEntity
@@ -154,6 +159,10 @@ import com.openstyle.mobile.ui.components.EditorialCard
 import com.openstyle.mobile.ui.components.EditorialProgressBar
 import com.openstyle.mobile.ui.components.MonoEyebrow
 import com.openstyle.mobile.ui.components.PassiveBadge
+import com.openstyle.mobile.ui.components.SegmentWaveformRail
+import com.openstyle.mobile.ui.components.VisibleSegmentSlot
+import com.openstyle.mobile.ui.components.WaveformScrubPhysics
+import com.openstyle.mobile.ui.components.WaveformScrubState
 import com.openstyle.mobile.ui.components.formatDurationMs
 import com.openstyle.mobile.ui.components.rememberOpenstyleHaptics
 import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
@@ -246,6 +255,20 @@ fun TranscriptDetailScreen(
         }
     }
 
+    var waveformEnvelope by remember(entity?.audioPath) { mutableStateOf(WaveformEnvelope.EMPTY) }
+    LaunchedEffect(entity?.audioPath, entity?.updatedAt) {
+        val path = entity?.audioPath
+        waveformEnvelope = if (
+            path.isNullOrBlank() ||
+            entity?.status == TranscriptionStatus.RECORDING ||
+            entity?.status == TranscriptionStatus.DECODING
+        ) {
+            WaveformEnvelope.EMPTY
+        } else {
+            WaveformPeakExtractor.extract(path)
+        }
+    }
+
     var wordSyncMode by remember { mutableStateOf(true) }
     var autoFollowEnabled by remember { mutableStateOf(initialAutoFollowEnabled) }
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -266,6 +289,12 @@ fun TranscriptDetailScreen(
     // Inline segment edit state
     var editingSegmentId by remember { mutableStateOf<Long?>(null) }
     var editingDraft by remember { mutableStateOf("") }
+
+    // Interactive vertical waveform scrub + accelerated edge auto-scroll state
+    var waveformScrubState by remember { mutableStateOf(WaveformScrubState()) }
+    var scrubPointerY by remember { mutableFloatStateOf(0f) }
+    var scrubEdgeDepth by remember { mutableFloatStateOf(0f) }
+    var viewportHeightPx by remember { mutableFloatStateOf(0f) }
 
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialFirstVisibleItemIndex)
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
@@ -338,12 +367,20 @@ fun TranscriptDetailScreen(
     val safeMatchCursor = if (searchMatches.isEmpty()) 0 else activeMatchCursor.mod(searchMatches.size)
     val activeMatch = searchMatches.getOrNull(safeMatchCursor)
 
-    val activeSegmentIndex = remember(decodedSegments, playback.positionMs, playback.isReady) {
-        if (!playback.isReady || decodedSegments.isEmpty()) {
+    val effectivePlaybackPositionMs = if (waveformScrubState.isScrubbing) {
+        waveformScrubState.targetMs
+    } else {
+        playback.positionMs
+    }
+
+    val activeSegmentIndex = remember(decodedSegments, effectivePlaybackPositionMs, playback.isReady, waveformScrubState.isScrubbing) {
+        if ((!playback.isReady && !waveformScrubState.isScrubbing) || decodedSegments.isEmpty()) {
             -1
         } else {
-            val pos = playback.positionMs
+            val pos = effectivePlaybackPositionMs
             decodedSegments.indexOfFirst { (seg, _) -> pos >= seg.startMs && pos <= seg.endMs + 250L }
+                .takeIf { it >= 0 }
+                ?: decodedSegments.indexOfLast { (seg, _) -> pos >= seg.startMs }
         }
     }
 
@@ -445,9 +482,9 @@ fun TranscriptDetailScreen(
             listState.animateScrollToItem(index = targetIdx, scrollOffset = -contextOffsetPx)
         }
 
-        // Auto-follow active spoken segment during playback
-        LaunchedEffect(activeSegmentIndex, autoFollowEnabled, playback.isPlaying, wordSyncMode) {
-            if (!autoFollowEnabled || !playback.isPlaying || activeSegmentIndex < 0 || !wordSyncMode || !hasWordTimestamps) {
+        // Auto-follow active spoken segment during playback (paused while actively scrubbing waveform)
+        LaunchedEffect(activeSegmentIndex, autoFollowEnabled, playback.isPlaying, wordSyncMode, waveformScrubState.isScrubbing) {
+            if (waveformScrubState.isScrubbing || !autoFollowEnabled || !playback.isPlaying || activeSegmentIndex < 0 || !wordSyncMode || !hasWordTimestamps) {
                 return@LaunchedEffect
             }
             val targetIdx = firstSegmentLazyIndex + activeSegmentIndex
@@ -717,6 +754,8 @@ fun TranscriptDetailScreen(
             if (showStickyPlayer) {
                 StickyAudioPlayerBar(
                     playback = playback,
+                    externalScrubMs = waveformScrubState.targetMs.takeIf { waveformScrubState.isScrubbing },
+                    externalScrubSpeedMultiplier = waveformScrubState.speedMultiplier.takeIf { waveformScrubState.isScrubbing },
                     onCycleSpeed = {
                         haptics.tick()
                         player.cycleSpeed()
@@ -864,148 +903,256 @@ fun TranscriptDetailScreen(
                 HorizontalDivider(thickness = 1.dp, color = colors.border)
             }
 
-            // 3. Scrollable Transcript Viewport + Floating "Seguir áudio" Dark Capsule
+            // 3. Scrollable Transcript Viewport + Flush-left Waveform Scrub Overlay + Floating "Seguir áudio" Capsule
+            val latestDecodedSegments by rememberUpdatedState(decodedSegments)
+            val latestFirstSegmentIdx by rememberUpdatedState(firstSegmentLazyIndex)
+            val latestMaxDurationMs by rememberUpdatedState(
+                maxOf(
+                    segments.lastOrNull()?.endMs ?: 0L,
+                    playback.durationMs,
+                    current.durationMs,
+                ),
+            )
+            val latestMinMs by rememberUpdatedState(segments.firstOrNull()?.startMs ?: 0L)
+            val baseEdgeScrollPxPerSec = remember(density) {
+                with(density) { WaveformScrubPhysics.BASE_EDGE_SCROLL_DP_PER_SEC.dp.toPx() }
+            }
+            val edgeZoneMaxPx = remember(density) {
+                with(density) { WaveformScrubPhysics.EDGE_ZONE_MAX_DP.dp.toPx() }
+            }
+
+            fun buildVisibleSegmentSlots(): List<VisibleSegmentSlot> {
+                val segs = latestDecodedSegments
+                if (segs.isEmpty()) return emptyList()
+                val startOffset = latestFirstSegmentIdx
+                return listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
+                    val segIdx = item.index - startOffset
+                    if (segIdx in segs.indices) {
+                        val seg = segs[segIdx].first
+                        VisibleSegmentSlot(
+                            segmentIndex = segIdx,
+                            topPx = item.offset.toFloat(),
+                            heightPx = item.size.toFloat(),
+                            startMs = seg.startMs,
+                            endMs = seg.endMs,
+                        )
+                    } else {
+                        null
+                    }
+                }
+            }
+
+            // Accelerated edge auto-scroll (1× → 2× → 4×) while holding finger near top/bottom viewport edges
+            LaunchedEffect(waveformScrubState.isScrubbing, waveformScrubState.edgeDirection) {
+                val direction = waveformScrubState.edgeDirection
+                if (!waveformScrubState.isScrubbing || direction == 0) return@LaunchedEffect
+
+                var holdDurationMs = 0L
+                var lastFrameMs = withFrameMillis { it }
+                var lastMultiplier = 1
+                var lastSeekWallMs = 0L
+                var lastSegmentIdx = -1
+
+                while (waveformScrubState.isScrubbing && waveformScrubState.edgeDirection == direction) {
+                    val nowFrameMs = withFrameMillis { it }
+                    val dtMs = (nowFrameMs - lastFrameMs).coerceIn(0L, 64L)
+                    lastFrameMs = nowFrameMs
+                    holdDurationMs += dtMs
+
+                    val multiplier = WaveformScrubPhysics.accelerationMultiplier(holdDurationMs, direction)
+                    if (multiplier != lastMultiplier) {
+                        lastMultiplier = multiplier
+                        haptics.tick()
+                    }
+
+                    val deltaPx = WaveformScrubPhysics.scrollDeltaPx(
+                        edgeDirection = direction,
+                        multiplier = multiplier,
+                        edgeDepth = scrubEdgeDepth,
+                        dtMs = dtMs,
+                        basePxPerSec = baseEdgeScrollPxPerSec,
+                    )
+                    val consumed = listState.scrollBy(deltaPx)
+
+                    val slots = buildVisibleSegmentSlots()
+                    val resolved = WaveformScrubPhysics.resolveTargetForViewportY(
+                        pointerY = scrubPointerY,
+                        visibleSlots = slots,
+                        minMs = latestMinMs,
+                        maxMs = latestMaxDurationMs,
+                    )
+                    val nextTargetMs = when {
+                        consumed == 0f && direction > 0 -> latestMaxDurationMs
+                        consumed == 0f && direction < 0 -> latestMinMs
+                        resolved != null -> resolved.timeMs
+                        else -> waveformScrubState.targetMs
+                    }
+                    val nextSegIdx = resolved?.segmentIndex ?: lastSegmentIdx
+                    if (nextSegIdx != lastSegmentIdx && nextSegIdx >= 0) {
+                        lastSegmentIdx = nextSegIdx
+                        haptics.tick()
+                    }
+
+                    waveformScrubState = waveformScrubState.copy(
+                        targetMs = nextTargetMs,
+                        speedMultiplier = multiplier,
+                    )
+
+                    if (nowFrameMs - lastSeekWallMs >= 60L) {
+                        lastSeekWallMs = nowFrameMs
+                        player.seekTo(nextTargetMs)
+                    }
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .onSizeChanged { viewportHeightPx = it.height.toFloat() },
             ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.Top,
                 ) {
                     item(key = "title_meta") {
-                        val sourceLabel = when (current.source) {
-                            TranscriptionSource.LIVE -> "AO VIVO"
-                            TranscriptionSource.SHARE -> "WHATSAPP · SHARE"
-                            else -> "ARQUIVO IMPORTADO"
-                        }
-                        val dateFmt = SimpleDateFormat("dd MMM yyyy · HH:mm", Locale("pt", "BR"))
-                        MonoEyebrow("$sourceLabel · ${dateFmt.format(Date(current.createdAt))}")
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .semantics(mergeDescendants = true) {
-                                    role = Role.Button
-                                    contentDescription = "${current.title}, tocar para renomear"
-                                }
-                                .clickable(role = Role.Button) {
-                                    haptics.tick()
-                                    renameDraft = current.title
-                                    showRenameDialog = true
-                                }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(horizontal = 20.dp),
                         ) {
-                            Text(
-                                text = current.title,
-                                fontFamily = SpaceGroteskFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 28.sp,
-                                lineHeight = 36.sp,
-                                letterSpacing = (-0.56).sp,
-                                color = colors.foreground,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = null,
-                                tint = colors.mutedForeground.copy(alpha = 0.65f),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        val currentTags = remember(current.tagsJson) { TagCodec.decode(current.tagsJson) }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        FlowRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            currentTags.forEach { tag ->
+                            val sourceLabel = when (current.source) {
+                                TranscriptionSource.LIVE -> "AO VIVO"
+                                TranscriptionSource.SHARE -> "WHATSAPP · SHARE"
+                                else -> "ARQUIVO IMPORTADO"
+                            }
+                            val dateFmt = SimpleDateFormat("dd MMM yyyy · HH:mm", Locale("pt", "BR"))
+                            MonoEyebrow("$sourceLabel · ${dateFmt.format(Date(current.createdAt))}")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.Button
+                                        contentDescription = "${current.title}, tocar para renomear"
+                                    }
+                                    .clickable(role = Role.Button) {
+                                        haptics.tick()
+                                        renameDraft = current.title
+                                        showRenameDialog = true
+                                    }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = current.title,
+                                    fontFamily = SpaceGroteskFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 28.sp,
+                                    lineHeight = 36.sp,
+                                    letterSpacing = (-0.56).sp,
+                                    color = colors.foreground,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = null,
+                                    tint = colors.mutedForeground.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            val currentTags = remember(current.tagsJson) { TagCodec.decode(current.tagsJson) }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            FlowRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                currentTags.forEach { tag ->
+                                    Row(
+                                        modifier = Modifier
+                                            .heightIn(min = 36.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(colors.accentPassiveBg)
+                                            .border(1.dp, colors.accentPassiveBorder, RoundedCornerShape(999.dp))
+                                            .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = "#$tag",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 12.5.sp,
+                                            lineHeight = 17.sp,
+                                            color = colors.accentPassiveInk,
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .sizeIn(minWidth = 32.dp, minHeight = 32.dp)
+                                                .clip(CircleShape)
+                                                .semantics {
+                                                    role = Role.Button
+                                                    contentDescription = AccessibilityLabels.removeTagDescription(tag)
+                                                }
+                                                .clickable(role = Role.Button) {
+                                                    haptics.tick()
+                                                    val updated = currentTags.filterNot { it.equals(tag, ignoreCase = true) }
+                                                    scope.launch {
+                                                        container.repository.updateTags(current.id, updated)
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Close,
+                                                contentDescription = null,
+                                                tint = colors.accentPassiveInk,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier
                                         .heightIn(min = 36.dp)
+                                        .semantics(mergeDescendants = true) {
+                                            role = Role.Button
+                                            contentDescription = "Adicionar tag"
+                                        }
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(colors.accentPassiveBg)
-                                        .border(1.dp, colors.accentPassiveBorder, RoundedCornerShape(999.dp))
-                                        .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                        .background(colors.card)
+                                        .border(1.dp, colors.border, RoundedCornerShape(999.dp))
+                                        .clickable(role = Role.Button) {
+                                            haptics.tick()
+                                            tagDraft = ""
+                                            showAddTagDialog = true
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Add,
+                                        contentDescription = null,
+                                        tint = colors.mutedForeground,
+                                        modifier = Modifier.size(14.dp),
+                                    )
                                     Text(
-                                        text = "#$tag",
-                                        fontFamily = JetBrainsMonoFamily,
+                                        text = "Tag",
+                                        fontFamily = UrbanistFamily,
                                         fontWeight = FontWeight.Medium,
                                         fontSize = 12.5.sp,
                                         lineHeight = 17.sp,
-                                        color = colors.accentPassiveInk,
+                                        color = colors.mutedForeground,
                                     )
-                                    Box(
-                                        modifier = Modifier
-                                            .sizeIn(minWidth = 32.dp, minHeight = 32.dp)
-                                            .clip(CircleShape)
-                                            .semantics {
-                                                role = Role.Button
-                                                contentDescription = AccessibilityLabels.removeTagDescription(tag)
-                                            }
-                                            .clickable(role = Role.Button) {
-                                                haptics.tick()
-                                                val updated = currentTags.filterNot { it.equals(tag, ignoreCase = true) }
-                                                scope.launch {
-                                                    container.repository.updateTags(current.id, updated)
-                                                }
-                                            },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Close,
-                                            contentDescription = null,
-                                            tint = colors.accentPassiveInk,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
                                 }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .heightIn(min = 36.dp)
-                                    .semantics(mergeDescendants = true) {
-                                        role = Role.Button
-                                        contentDescription = "Adicionar tag"
-                                    }
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(colors.card)
-                                    .border(1.dp, colors.border, RoundedCornerShape(999.dp))
-                                    .clickable(role = Role.Button) {
-                                        haptics.tick()
-                                        tagDraft = ""
-                                        showAddTagDialog = true
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Add,
-                                    contentDescription = null,
-                                    tint = colors.mutedForeground,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = "Tag",
-                                    fontFamily = UrbanistFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 17.sp,
-                                    color = colors.mutedForeground,
-                                )
                             }
                         }
                     }
@@ -1014,7 +1161,7 @@ fun TranscriptDetailScreen(
                         item(key = "progress_card") {
                             EditorialCard(
                                 highlighted = true,
-                                modifier = Modifier.padding(bottom = 12.dp),
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
                             ) {
                                 val frac = if (current.totalChunks > 0) {
                                     current.completedChunks.toFloat() / current.totalChunks.toFloat()
@@ -1061,7 +1208,7 @@ fun TranscriptDetailScreen(
 
                     if (hasErrorCard) {
                         item(key = "error_card") {
-                            EditorialCard(modifier = Modifier.padding(bottom = 12.dp)) {
+                            EditorialCard(modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
                                 MonoEyebrow(
                                     text = if (current.status == TranscriptionStatus.INTERRUPTED) "PROCESSO INTERROMPIDO" else "ERRO NA TRANSCRIÇÃO",
                                     color = colors.destructive,
@@ -1091,7 +1238,7 @@ fun TranscriptDetailScreen(
                             FlowRow(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 4.dp, bottom = 8.dp),
+                                    .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
@@ -1103,20 +1250,22 @@ fun TranscriptDetailScreen(
                         }
                         itemsIndexed(decodedSegments, key = { _, pair -> pair.first.id }) { index, (seg, words) ->
                             val isActiveSegment = index == activeSegmentIndex
-                            val segActiveTime = playback.positionMs.takeIf { isActiveSegment && playback.isReady }
+                            val segActiveTime = effectivePlaybackPositionMs.takeIf { isActiveSegment && (playback.isReady || waveformScrubState.isScrubbing) }
                             val segMatches = searchMatches.filter { it.segmentIndex == index }
                             val segActiveMatch = activeMatch?.takeIf { it.segmentIndex == index }
                             val isEditingThis = editingSegmentId == seg.id
+                            val segPeaks = remember(waveformEnvelope, seg.startMs, seg.endMs) {
+                                waveformEnvelope.sliceRange(seg.startMs, seg.endMs)
+                            }
                             TimelineTranscriptRow(
                                 segment = seg,
                                 segmentIndex = index,
-                                lastIndex = decodedSegments.lastIndex,
-                                allSegments = segments,
-                                totalDurationMs = playback.durationMs.coerceAtLeast(current.durationMs),
+                                peaks = segPeaks,
                                 words = words,
                                 activePositionMs = segActiveTime,
-                                playbackPositionMs = playback.positionMs,
-                                playbackReady = playback.isReady,
+                                playbackPositionMs = effectivePlaybackPositionMs,
+                                playbackReady = playback.isReady || waveformScrubState.isScrubbing,
+                                isScrubbing = waveformScrubState.isScrubbing,
                                 activeSegmentIndex = activeSegmentIndex,
                                 isSegmentActive = isActiveSegment,
                                 searchMatches = segMatches,
@@ -1151,41 +1300,47 @@ fun TranscriptDetailScreen(
                                     autoFollowEnabled = true
                                     player.seekTo(ms)
                                 },
-                                onScrubTo = { ms, crossedBoundary ->
-                                    if (crossedBoundary) {
-                                        haptics.tick()
-                                    }
-                                    player.seekTo(ms)
-                                },
                             )
                         }
                     } else if (current.fullText.isNotBlank()) {
                         item(key = "plain_transcript") {
-                            MonoEyebrow("TRANSCRIÇÃO (SELEÇÃO LIVRE)")
-                            Spacer(modifier = Modifier.height(8.dp))
-                            EditorialCard {
-                                SelectionContainer {
-                                    Text(
-                                        text = current.fullText,
-                                        fontFamily = UrbanistFamily,
-                                        fontSize = 16.sp,
-                                        lineHeight = 25.5.sp,
-                                        color = colors.foreground,
-                                    )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp),
+                            ) {
+                                MonoEyebrow("TRANSCRIÇÃO (SELEÇÃO LIVRE)")
+                                Spacer(modifier = Modifier.height(8.dp))
+                                EditorialCard {
+                                    SelectionContainer {
+                                        Text(
+                                            text = current.fullText,
+                                            fontFamily = UrbanistFamily,
+                                            fontSize = 16.sp,
+                                            lineHeight = 25.5.sp,
+                                            color = colors.foreground,
+                                        )
+                                    }
                                 }
                             }
                         }
                     } else if (!isInProgress) {
                         item(key = "empty_transcript") {
-                            DashedEmptyState {
-                                MonoEyebrow("SEM FALA DETECTADA")
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = "Nenhuma fala foi reconhecida neste áudio.",
-                                    fontFamily = UrbanistFamily,
-                                    fontSize = 14.sp,
-                                    color = colors.mutedForeground,
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp),
+                            ) {
+                                DashedEmptyState {
+                                    MonoEyebrow("SEM FALA DETECTADA")
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Nenhuma fala foi reconhecida neste áudio.",
+                                        fontFamily = UrbanistFamily,
+                                        fontSize = 14.sp,
+                                        color = colors.mutedForeground,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1193,10 +1348,164 @@ fun TranscriptDetailScreen(
                     item(key = "spacer_end") { Spacer(modifier = Modifier.height(52.dp)) }
                 }
 
+                // Viewport-level flush-left waveform touch & vertical scrub rail (survives LazyColumn item recycling)
+                if (showStickyPlayer && wordSyncMode && decodedSegments.isNotEmpty() && editingSegmentId == null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .width(36.dp)
+                            .fillMaxHeight()
+                            .pointerInput(showStickyPlayer, wordSyncMode) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val initialSlots = buildVisibleSegmentSlots()
+                                    if (initialSlots.isEmpty()) return@awaitEachGesture
+                                    val minTop = initialSlots.first().topPx
+                                    val maxBottom = initialSlots.last().let { it.topPx + it.heightPx }
+                                    // Ignore touches in header/title region above the waveform rail
+                                    if (down.position.y < minTop || down.position.y > maxBottom) {
+                                        return@awaitEachGesture
+                                    }
+
+                                    var enteredDrag = false
+                                    var latestTargetMs = WaveformScrubPhysics.resolveTargetForViewportY(
+                                        pointerY = down.position.y,
+                                        visibleSlots = initialSlots,
+                                        minMs = latestMinMs,
+                                        maxMs = latestMaxDurationMs,
+                                    )?.timeMs ?: playback.positionMs
+                                    var lastCrossedSegment = -1
+                                    var lastSeekClockMs = 0L
+
+                                    val slopChange = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                                        change.consume()
+                                        enteredDrag = true
+                                    }
+
+                                    if (!enteredDrag || slopChange == null) {
+                                        // Quick tap on the waveform rail -> proportional seek inside segment
+                                        val tapTarget = WaveformScrubPhysics.resolveTargetForViewportY(
+                                            pointerY = down.position.y,
+                                            visibleSlots = buildVisibleSegmentSlots(),
+                                            minMs = latestMinMs,
+                                            maxMs = latestMaxDurationMs,
+                                        )
+                                        if (tapTarget != null) {
+                                            haptics.tick()
+                                            autoFollowEnabled = true
+                                            player.seekTo(tapTarget.timeMs)
+                                        }
+                                        return@awaitEachGesture
+                                    }
+
+                                    // Vertical scrub drag active
+                                    try {
+                                        autoFollowEnabled = false
+                                        haptics.tick()
+
+                                        fun applyPointerPosition(pointerY: Float, forceSeek: Boolean) {
+                                            val clampedY = pointerY.coerceIn(0f, viewportHeightPx.coerceAtLeast(1f))
+                                            scrubPointerY = clampedY
+                                            val edgeZonePx = minOf(
+                                                edgeZoneMaxPx,
+                                                viewportHeightPx * WaveformScrubPhysics.EDGE_ZONE_VIEWPORT_FRACTION,
+                                            )
+                                            val edge = WaveformScrubPhysics.computeEdgeZone(
+                                                pointerY = clampedY,
+                                                viewportHeightPx = viewportHeightPx,
+                                                edgeZonePx = edgeZonePx,
+                                            )
+                                            scrubEdgeDepth = edge.depth
+
+                                            val target = WaveformScrubPhysics.resolveTargetForViewportY(
+                                                pointerY = clampedY,
+                                                visibleSlots = buildVisibleSegmentSlots(),
+                                                minMs = latestMinMs,
+                                                maxMs = latestMaxDurationMs,
+                                            )
+                                            if (target != null) {
+                                                latestTargetMs = target.timeMs
+                                                if (target.segmentIndex != lastCrossedSegment) {
+                                                    lastCrossedSegment = target.segmentIndex
+                                                    haptics.tick()
+                                                }
+                                            }
+
+                                            val nextMultiplier = if (edge.direction == 0) 1 else waveformScrubState.speedMultiplier
+                                            waveformScrubState = WaveformScrubState(
+                                                isScrubbing = true,
+                                                targetMs = latestTargetMs,
+                                                edgeDirection = edge.direction,
+                                                speedMultiplier = nextMultiplier,
+                                            )
+
+                                            val nowMs = System.currentTimeMillis()
+                                            if (forceSeek || nowMs - lastSeekClockMs >= 50L) {
+                                                lastSeekClockMs = nowMs
+                                                player.seekTo(latestTargetMs)
+                                            }
+                                        }
+
+                                        applyPointerPosition(slopChange.position.y, forceSeek = true)
+
+                                        verticalDrag(down.id) { change ->
+                                            change.consume()
+                                            applyPointerPosition(change.position.y, forceSeek = false)
+                                        }
+                                    } finally {
+                                        val finalMs = if (waveformScrubState.isScrubbing) {
+                                            waveformScrubState.targetMs
+                                        } else {
+                                            latestTargetMs
+                                        }
+                                        player.seekTo(finalMs)
+                                        waveformScrubState = WaveformScrubState()
+                                        scrubEdgeDepth = 0f
+                                        autoFollowEnabled = true
+                                    }
+                                }
+                            },
+                    )
+                }
+
+                // Discrete edge auto-scroll speed badge tucked inside the left rail (zero overlap with transcript text)
+                if (waveformScrubState.isScrubbing && waveformScrubState.edgeDirection != 0) {
+                    val badgeAlignment = if (waveformScrubState.edgeDirection < 0) {
+                        Alignment.TopStart
+                    } else {
+                        Alignment.BottomStart
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(badgeAlignment)
+                            .padding(
+                                start = 2.dp,
+                                top = if (waveformScrubState.edgeDirection < 0) 6.dp else 0.dp,
+                                bottom = if (waveformScrubState.edgeDirection > 0) 6.dp else 0.dp,
+                            )
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(colors.accentPassiveBg)
+                            .border(1.dp, colors.accentPassiveBorder, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = "${waveformScrubState.speedMultiplier}×",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
+                            color = colors.accentPassiveInk,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+
                 // Floating Dark Capsule to resume auto-follow scroll
                 val showFollowPill = showStickyPlayer &&
                     wordSyncMode &&
                     hasWordTimestamps &&
+                    !waveformScrubState.isScrubbing &&
                     !autoFollowEnabled &&
                     activeSegmentIndex >= 0 &&
                     (playback.isPlaying || !isActiveSegmentVisible)
@@ -1880,6 +2189,8 @@ private fun ExportOptionRow(
 @Composable
 private fun StickyAudioPlayerBar(
     playback: PlaybackState,
+    externalScrubMs: Long? = null,
+    externalScrubSpeedMultiplier: Int? = null,
     onCycleSpeed: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipBackward: () -> Unit,
@@ -1887,9 +2198,14 @@ private fun StickyAudioPlayerBar(
     onSeekTo: (Long) -> Unit,
 ) {
     val colors = OpenstyleTheme.colors
-    var isScrubbing by remember { mutableStateOf(false) }
-    var scrubPositionMs by remember { mutableLongStateOf(playback.positionMs) }
-    val displayedMs = if (isScrubbing) scrubPositionMs else playback.positionMs
+    var isSliderScrubbing by remember { mutableStateOf(false) }
+    var sliderScrubPositionMs by remember { mutableLongStateOf(playback.positionMs) }
+    val isWaveformScrubbing = externalScrubMs != null
+    val displayedMs = when {
+        externalScrubMs != null -> externalScrubMs
+        isSliderScrubbing -> sliderScrubPositionMs
+        else -> playback.positionMs
+    }
     val maxDuration = playback.durationMs.coerceAtLeast(1L)
     val speedLabel = AudioPlayerController.formatSpeed(playback.speed)
 
@@ -1968,12 +2284,12 @@ private fun StickyAudioPlayerBar(
             Slider(
                 value = displayedMs.toFloat().coerceIn(0f, maxDuration.toFloat()),
                 onValueChange = { value ->
-                    isScrubbing = true
-                    scrubPositionMs = value.toLong()
+                    isSliderScrubbing = true
+                    sliderScrubPositionMs = value.toLong()
                 },
                 onValueChangeFinished = {
-                    onSeekTo(scrubPositionMs)
-                    isScrubbing = false
+                    onSeekTo(sliderScrubPositionMs)
+                    isSliderScrubbing = false
                 },
                 valueRange = 0f..maxDuration.toFloat(),
                 colors = sliderColors,
@@ -2035,14 +2351,42 @@ private fun StickyAudioPlayerBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = formatDurationMs(displayedMs),
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.sp,
-                    color = colors.accentPassiveInk,
-                )
+                if (isWaveformScrubbing) {
+                    val scrubLabel = WaveformScrubPhysics.formatScrubReadout(
+                        timeMs = displayedMs,
+                        speedMultiplier = externalScrubSpeedMultiplier ?: 1,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(colors.accentPassiveBg)
+                            .border(1.dp, colors.accentPassiveBorder, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                            .semantics {
+                                contentDescription = "Buscando em $scrubLabel"
+                            },
+                    ) {
+                        Text(
+                            text = scrubLabel,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                            lineHeight = 15.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            color = colors.accentPassiveInk,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = formatDurationMs(displayedMs),
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        color = colors.accentPassiveInk,
+                    )
+                }
                 Text(
                     text = formatDurationMs(playback.durationMs),
                     fontFamily = JetBrainsMonoFamily,
@@ -2097,23 +2441,22 @@ private fun StickyAudioPlayerBar(
 }
 
 /**
- * Option A — Timeline Editorial row:
- * continuous vertical rail with live progress fill and interactive scrub gesture on the left,
- * paired with unboxed editorial prose on the right that animates a subtle focus wash when active
- * and supports 10 ms word-sync tap-to-seek and long-press inline editing.
+ * Flush-left Editorial Waveform Timeline row:
+ * one-sided constant-scale vertical waveform rail flush at x = 0 with live blue progress fill,
+ * horizontal playhead needle, proportional tap-to-seek, and vertical drag scrub hook, paired with
+ * a seamless borderless soft blue active-region wash extending continuously across the active paragraph.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TimelineTranscriptRow(
     segment: TranscriptSegmentEntity,
     segmentIndex: Int,
-    lastIndex: Int,
-    allSegments: List<TranscriptSegmentEntity>,
-    totalDurationMs: Long,
+    peaks: FloatArray,
     words: List<WordTimestamp>,
     activePositionMs: Long?,
     playbackPositionMs: Long,
     playbackReady: Boolean,
+    isScrubbing: Boolean,
     activeSegmentIndex: Int,
     isSegmentActive: Boolean,
     searchMatches: List<TranscriptSearchMatch>,
@@ -2126,10 +2469,8 @@ private fun TimelineTranscriptRow(
     onSaveEdit: () -> Unit,
     onCancelEdit: () -> Unit,
     onSeekToWord: (Long) -> Unit,
-    onScrubTo: (Long, Boolean) -> Unit,
 ) {
     val colors = OpenstyleTheme.colors
-    val density = LocalDensity.current
     val useWordTokens = !segment.isEdited && words.isNotEmpty()
     val activeWordIdx = remember(words, activePositionMs, useWordTokens) {
         if (useWordTokens && activePositionMs != null) {
@@ -2145,12 +2486,6 @@ private fun TimelineTranscriptRow(
         (activeSegmentIndex >= 0 && segmentIndex < activeSegmentIndex) ||
             (activeSegmentIndex < 0 && playbackPositionMs > segment.endMs)
         )
-    val segmentProgress = if (isSegmentActive && playbackReady) {
-        ((playbackPositionMs - segment.startMs).toFloat() / (segment.endMs - segment.startMs).coerceAtLeast(1L))
-            .coerceIn(0f, 1f)
-    } else {
-        0f
-    }
 
     val annotated = remember(segment.text, segment.isEdited, words, activeWordIdx, searchMatches, activeSearchMatch, colors) {
         buildAnnotatedString {
@@ -2209,180 +2544,62 @@ private fun TimelineTranscriptRow(
     }
 
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var railHeightPx by remember { mutableFloatStateOf(0f) }
 
     val focusWashColor by animateColorAsState(
-        targetValue = if (isFocused && !isEditing) colors.accentPassiveBg else Color.Transparent,
+        targetValue = if (isFocused && !isEditing) {
+            colors.accentPassiveBg.copy(alpha = 0.72f)
+        } else {
+            Color.Transparent
+        },
         animationSpec = tween(durationMillis = 220),
         label = "timelineFocusWash",
     )
 
     val timestampText = formatDurationMs(segment.startMs)
     val timestampHighlighted = isSegmentActive || activeSearchMatch != null || isEditing
+    val activeRowShape = RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min),
+            .padding(end = 20.dp)
+            .height(IntrinsicSize.Min)
+            .clip(activeRowShape)
+            .background(focusWashColor),
     ) {
-        // Left timeline column (Option A1): rail + dots only (28dp) with tap & vertical drag scrubbing
+        // Left flush-left one-sided vertical waveform rail (32dp); gestures handled at viewport level for seamless cross-segment scrubbing
         Box(
             modifier = Modifier
-                .width(28.dp)
+                .width(32.dp)
                 .fillMaxHeight()
-                .onSizeChanged { railHeightPx = it.height.toFloat() }
                 .semantics(mergeDescendants = true) {
                     role = Role.Button
                     contentDescription = "Ir para $timestampText"
-                }
-                .clickable(role = Role.Button) { onSeekToWord(segment.startMs) }
-                .pointerInput(segment.id, allSegments, totalDurationMs) {
-                    var dragCurrentMs = segment.startMs
-                    var lastCrossedIndex = segmentIndex
-                    val minMs = allSegments.firstOrNull()?.startMs ?: 0L
-                    val maxMs = maxOf(allSegments.lastOrNull()?.endMs ?: segment.endMs, totalDurationMs, segment.endMs)
-                    detectVerticalDragGestures(
-                        onDragStart = { offset ->
-                            val h = railHeightPx.coerceAtLeast(1f)
-                            val frac = (offset.y / h).coerceIn(0f, 1f)
-                            val segDur = (segment.endMs - segment.startMs).coerceAtLeast(1L)
-                            dragCurrentMs = (segment.startMs + (segDur * frac).toLong()).coerceIn(minMs, maxMs)
-                            lastCrossedIndex = segmentIndex
-                            onScrubTo(dragCurrentMs, true)
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            val h = railHeightPx.coerceAtLeast(48f)
-                            val segDur = (segment.endMs - segment.startMs).coerceAtLeast(1_000L)
-                            val msPerPx = segDur.toFloat() / h
-                            dragCurrentMs = (dragCurrentMs + (dragAmount * msPerPx).toLong()).coerceIn(minMs, maxMs)
-                            val currentIdx = allSegments.indexOfFirst { dragCurrentMs >= it.startMs && dragCurrentMs <= it.endMs }
-                                .takeIf { it >= 0 }
-                                ?: allSegments.indexOfLast { dragCurrentMs >= it.startMs }.coerceAtLeast(0)
-                            val crossed = currentIdx != lastCrossedIndex
-                            if (crossed) {
-                                lastCrossedIndex = currentIdx
-                            }
-                            onScrubTo(dragCurrentMs, crossed)
-                        },
-                    )
+                    onClick(label = "Ir para $timestampText") {
+                        onSeekToWord(segment.startMs)
+                        true
+                    }
                 },
         ) {
-            Canvas(
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                val centerX = size.width / 2f
-                val dotCenterY = with(density) { 22.dp.toPx() }.coerceIn(0f, size.height)
-                val railStrokePx = with(density) { 3.dp.toPx() }
-
-                // Upper rail segment (omitted for index == 0)
-                if (segmentIndex > 0) {
-                    val upperColor = if (isPastSegment || isSegmentActive) {
-                        colors.accentPassiveInk
-                    } else {
-                        colors.border
-                    }
-                    drawLine(
-                        color = upperColor,
-                        start = Offset(centerX, 0f),
-                        end = Offset(centerX, dotCenterY),
-                        strokeWidth = railStrokePx,
-                        cap = StrokeCap.Butt,
-                    )
-                }
-
-                // Lower rail segment (omitted for index == lastIndex)
-                if (segmentIndex < lastIndex) {
-                    when {
-                        isPastSegment -> {
-                            drawLine(
-                                color = colors.accentPassiveInk,
-                                start = Offset(centerX, dotCenterY),
-                                end = Offset(centerX, size.height),
-                                strokeWidth = railStrokePx,
-                                cap = StrokeCap.Butt,
-                            )
-                        }
-                        isSegmentActive -> {
-                            val splitY = dotCenterY + (size.height - dotCenterY) * segmentProgress
-                            if (splitY > dotCenterY) {
-                                drawLine(
-                                    color = colors.accentPassiveInk,
-                                    start = Offset(centerX, dotCenterY),
-                                    end = Offset(centerX, splitY),
-                                    strokeWidth = railStrokePx,
-                                    cap = StrokeCap.Butt,
-                                )
-                            }
-                            if (splitY < size.height) {
-                                drawLine(
-                                    color = colors.border,
-                                    start = Offset(centerX, splitY),
-                                    end = Offset(centerX, size.height),
-                                    strokeWidth = railStrokePx,
-                                    cap = StrokeCap.Butt,
-                                )
-                            }
-                        }
-                        else -> {
-                            drawLine(
-                                color = colors.border,
-                                start = Offset(centerX, dotCenterY),
-                                end = Offset(centerX, size.height),
-                                strokeWidth = railStrokePx,
-                                cap = StrokeCap.Butt,
-                            )
-                        }
-                    }
-                }
-
-                // Timeline node dot drawn on top of rail
-                when {
-                    isSegmentActive -> {
-                        val haloRadius = with(density) { 11.dp.toPx() } // 22.dp soft halo
-                        val activeDotRadius = with(density) { 7.dp.toPx() } // 14.dp active dot
-                        drawCircle(
-                            color = colors.accentPassiveBg,
-                            radius = haloRadius,
-                            center = Offset(centerX, dotCenterY),
-                        )
-                        drawCircle(
-                            color = colors.accentPassiveInk,
-                            radius = activeDotRadius,
-                            center = Offset(centerX, dotCenterY),
-                        )
-                    }
-                    isPastSegment -> {
-                        drawCircle(
-                            color = colors.accentPassiveInk,
-                            radius = with(density) { 5.dp.toPx() }, // 10.dp dot
-                            center = Offset(centerX, dotCenterY),
-                        )
-                    }
-                    else -> {
-                        val dotRadius = with(density) { 5.dp.toPx() } // 10.dp dot
-                        drawCircle(
-                            color = colors.background,
-                            radius = dotRadius,
-                            center = Offset(centerX, dotCenterY),
-                        )
-                        drawCircle(
-                            color = colors.border,
-                            radius = dotRadius,
-                            center = Offset(centerX, dotCenterY),
-                            style = Stroke(width = with(density) { 2.dp.toPx() }),
-                        )
-                    }
-                }
-            }
+            SegmentWaveformRail(
+                peaks = peaks,
+                segmentStartMs = segment.startMs,
+                segmentEndMs = segment.endMs,
+                playbackPositionMs = playbackPositionMs,
+                isPlaybackReady = playbackReady,
+                isSegmentActive = isSegmentActive,
+                isPastSegment = isPastSegment,
+                railWidth = 32.dp,
+                isScrubbing = isScrubbing,
+            )
         }
 
-        // Right text column: timestamp + optional Editado pill above unboxed prose, focus wash when active
+        // Right text column: timestamp + optional Editado pill above unboxed prose
         val contentShape = RoundedCornerShape(14.dp)
         val containerModifier = if (isEditing) {
             Modifier
                 .weight(1f)
-                .padding(start = 6.dp, top = 4.dp, bottom = 10.dp)
+                .padding(start = 10.dp, top = 6.dp, bottom = 10.dp)
                 .clip(contentShape)
                 .background(colors.card)
                 .border(1.dp, colors.accentPassiveBorder, contentShape)
@@ -2390,10 +2607,7 @@ private fun TimelineTranscriptRow(
         } else {
             Modifier
                 .weight(1f)
-                .padding(start = 6.dp, top = 4.dp, bottom = 10.dp)
-                .clip(contentShape)
-                .background(focusWashColor)
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 12.dp)
         }
 
         Column(
