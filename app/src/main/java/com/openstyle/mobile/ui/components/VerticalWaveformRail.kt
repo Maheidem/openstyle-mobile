@@ -1,9 +1,13 @@
 package com.openstyle.mobile.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -14,18 +18,42 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 
 internal val BAR_PITCH_DP = 5.dp
 internal val BAR_HEIGHT_DP = 2.5.dp
 internal val MIN_BAR_WIDTH_DP = 3.dp
-internal val MAX_BAR_WIDTH_DP = 24.dp
+internal val MAX_BAR_WIDTH_DP = 22.dp
 internal val PLAYHEAD_HEIGHT_DP = 2.dp
-internal val PLAYHEAD_WIDTH_DP = 28.dp
+internal val PLAYHEAD_WIDTH_DP = 26.dp
 internal val EDGE_HAIRLINE_UNPLAYED_DP = 1.5.dp
 internal val EDGE_HAIRLINE_PLAYED_DP = 2.dp
+internal val FISHEYE_RADIUS_DP = 44.dp
+internal const val FISHEYE_MAX_WIDTH_BOOST = 0.55f
+internal const val FISHEYE_MAX_THICKNESS_BOOST = 0.45f
+
+/**
+ * Smooth Gaussian magnification weight in `0f..1f` for a vertical waveform bar centered at [barY]
+ * relative to the active focal playhead/touch coordinate [focusY] with lens radius [radiusPx].
+ *
+ * Peaks at `1f` when `barY == focusY` and falls off smoothly to `0f` outside the lens radius.
+ */
+fun fisheyeWeight(
+    barY: Float,
+    focusY: Float,
+    radiusPx: Float,
+): Float {
+    if (radiusPx <= 0f) return 0f
+    val dist = abs(barY - focusY)
+    if (dist >= radiusPx * 2.2f) return 0f
+    val sigma = radiusPx * 0.58f
+    val norm = dist / sigma
+    return exp(-0.5f * norm * norm).coerceIn(0f, 1f)
+}
 
 /**
  * Resamples normalized waveform [peaks] (values in 0f..1f) into exactly [barCount] bars.
@@ -136,6 +164,11 @@ fun SegmentWaveformRail(
     val colors = OpenstyleTheme.colors
     val barPath = remember { Path() }
     val needlePath = remember { Path() }
+    val lensProgress by animateFloatAsState(
+        targetValue = if (isScrubbing && isSegmentActive && isPlaybackReady) 1f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "waveformFisheyeLens",
+    )
 
     Canvas(
         modifier = modifier
@@ -184,19 +217,20 @@ fun SegmentWaveformRail(
             }
         }
 
-        // 3. Constant-pitch one-sided waveform bars (gracefully omitted when peaks is empty)
+        // 3. Constant-pitch one-sided waveform bars (with Gaussian fisheye magnification while scrubbing)
         if (peaks.isNotEmpty()) {
             val barPitchPx = BAR_PITCH_DP.toPx()
             val barHeightPx = BAR_HEIGHT_DP.toPx()
             val minBarWidthPx = MIN_BAR_WIDTH_DP.toPx()
             val maxBarWidthPx = MAX_BAR_WIDTH_DP.toPx().coerceAtMost(size.width)
+            val lensMaxWidthPx = (size.width - 3.dp.toPx()).coerceAtLeast(maxBarWidthPx)
+            val fisheyeRadiusPx = FISHEYE_RADIUS_DP.toPx()
             val barCount = max(1, (size.height / barPitchPx).toInt())
             val sampled = resampleForBarCount(peaks, barCount)
 
             val totalSpanPx = barCount * barPitchPx
             val startY = ((size.height - totalSpanPx) / 2f).coerceAtLeast(0f) +
                 ((barPitchPx - barHeightPx) / 2f).coerceAtLeast(0f)
-            val rightRadius = CornerRadius(barHeightPx / 2f, barHeightPx / 2f)
             val durationMs = (segmentEndMs - segmentStartMs).coerceAtLeast(0L)
 
             val activePlayedColor = colors.accentPassiveInk
@@ -205,23 +239,41 @@ fun SegmentWaveformRail(
             val futureColor = colors.border
 
             for (i in 0 until sampled.size) {
-                val barTop = startY + i * barPitchPx
-                if (barTop >= size.height) break
-                val barBottom = (barTop + barHeightPx).coerceAtMost(size.height)
-                val barCenterY = (barTop + barBottom) / 2f
-                val barFrac = (barCenterY / size.height).coerceIn(0f, 1f)
+                val baseTop = startY + i * barPitchPx
+                if (baseTop >= size.height) break
+                val baseCenterY = (baseTop + (baseTop + barHeightPx).coerceAtMost(size.height)) / 2f
+                val lensW = if (lensProgress > 0.01f) {
+                    fisheyeWeight(baseCenterY, playheadY, fisheyeRadiusPx) * lensProgress
+                } else {
+                    0f
+                }
+
+                val effectiveBarH = (barHeightPx * (1f + FISHEYE_MAX_THICKNESS_BOOST * lensW))
+                    .coerceAtMost(barPitchPx * 0.85f)
+                val barTop = (baseCenterY - effectiveBarH / 2f).coerceAtLeast(0f)
+                val barBottom = (baseCenterY + effectiveBarH / 2f).coerceAtMost(size.height)
+                val rightRadius = CornerRadius((barBottom - barTop) / 2f, (barBottom - barTop) / 2f)
+
+                val barFrac = (baseCenterY / size.height).coerceIn(0f, 1f)
                 val barTimeMs = segmentStartMs + (durationMs * barFrac).toLong()
 
-                val barColor = when {
+                val baseColor = when {
                     isSegmentActive && isPlaybackReady && barTimeMs <= playbackPositionMs -> activePlayedColor
                     isPastSegment -> pastPlayedColor
                     isSegmentActive -> activeUnplayedColor
                     else -> futureColor
                 }
+                val barColor = if (lensW > 0.05f && isSegmentActive && barTimeMs > playbackPositionMs) {
+                    activePlayedColor.copy(alpha = (0.35f + 0.30f * lensW).coerceIn(0.35f, 0.72f))
+                } else {
+                    baseColor
+                }
 
                 val peak = sampled[i].coerceIn(0f, 1f)
-                val barWidth = (minBarWidthPx + (maxBarWidthPx - minBarWidthPx) * peak)
+                val baseWidth = (minBarWidthPx + (maxBarWidthPx - minBarWidthPx) * peak)
                     .coerceIn(minBarWidthPx, maxBarWidthPx)
+                val barWidth = (baseWidth * (1f + FISHEYE_MAX_WIDTH_BOOST * lensW))
+                    .coerceIn(minBarWidthPx, if (lensW > 0.01f) lensMaxWidthPx else maxBarWidthPx)
 
                 barPath.rewind()
                 barPath.addRoundRect(
@@ -240,10 +292,13 @@ fun SegmentWaveformRail(
             }
         }
 
-        // 4. Crisp horizontal playhead needle at the exact vertical playback position in active segment
+        // 4. Crisp horizontal playhead needle (+ circular focal tip while scrubbing)
         if (isSegmentActive && isPlaybackReady) {
-            val needleHeightPx = if (isScrubbing) 2.5.dp.toPx() else PLAYHEAD_HEIGHT_DP.toPx()
-            val needleWidthPx = (if (isScrubbing) size.width else PLAYHEAD_WIDTH_DP.toPx()).coerceAtMost(size.width)
+            val needleHeightPx = PLAYHEAD_HEIGHT_DP.toPx() + 0.6.dp.toPx() * lensProgress
+            val dotRadiusPx = 3.5.dp.toPx() * lensProgress
+            val baseNeedleW = PLAYHEAD_WIDTH_DP.toPx().coerceAtMost(size.width)
+            val expandedNeedleW = (size.width - dotRadiusPx - 1.dp.toPx()).coerceAtLeast(baseNeedleW)
+            val needleWidthPx = baseNeedleW + (expandedNeedleW - baseNeedleW) * lensProgress
             val halfH = needleHeightPx / 2f
             val clampedCenterY = playheadY.coerceIn(halfH, (size.height - halfH).coerceAtLeast(halfH))
             val needleRadius = CornerRadius(halfH, halfH)
@@ -262,6 +317,20 @@ fun SegmentWaveformRail(
                 ),
             )
             drawPath(path = needlePath, color = colors.accentPassiveInk)
+
+            if (lensProgress > 0.05f) {
+                val tipCenter = Offset(needleWidthPx, clampedCenterY)
+                drawCircle(
+                    color = colors.accentPassiveBg,
+                    radius = dotRadiusPx + 1.8.dp.toPx() * lensProgress,
+                    center = tipCenter,
+                )
+                drawCircle(
+                    color = colors.accentPassiveInk,
+                    radius = dotRadiusPx,
+                    center = tipCenter,
+                )
+            }
         }
     }
 }

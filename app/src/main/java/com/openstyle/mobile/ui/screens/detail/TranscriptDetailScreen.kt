@@ -6,8 +6,16 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -159,6 +167,7 @@ import com.openstyle.mobile.ui.components.EditorialCard
 import com.openstyle.mobile.ui.components.EditorialProgressBar
 import com.openstyle.mobile.ui.components.MonoEyebrow
 import com.openstyle.mobile.ui.components.PassiveBadge
+import com.openstyle.mobile.ui.components.PlayerZoomMicroscope
 import com.openstyle.mobile.ui.components.SegmentWaveformRail
 import com.openstyle.mobile.ui.components.VisibleSegmentSlot
 import com.openstyle.mobile.ui.components.WaveformScrubPhysics
@@ -754,6 +763,7 @@ fun TranscriptDetailScreen(
             if (showStickyPlayer) {
                 StickyAudioPlayerBar(
                     playback = playback,
+                    waveformEnvelope = waveformEnvelope,
                     externalScrubMs = waveformScrubState.targetMs.takeIf { waveformScrubState.isScrubbing },
                     externalScrubSpeedMultiplier = waveformScrubState.speedMultiplier.takeIf { waveformScrubState.isScrubbing },
                     onCycleSpeed = {
@@ -1348,12 +1358,13 @@ fun TranscriptDetailScreen(
                     item(key = "spacer_end") { Spacer(modifier = Modifier.height(52.dp)) }
                 }
 
-                // Viewport-level flush-left waveform touch & vertical scrub rail (survives LazyColumn item recycling)
+                // Viewport-level left-edge waveform touch, press-and-hold zoom & vertical scrub rail (survives LazyColumn item recycling)
                 if (showStickyPlayer && wordSyncMode && decodedSegments.isNotEmpty() && editingSegmentId == null) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .width(36.dp)
+                            .padding(start = 4.dp)
+                            .width(44.dp)
                             .fillMaxHeight()
                             .pointerInput(showStickyPlayer, wordSyncMode) {
                                 awaitEachGesture {
@@ -1368,6 +1379,7 @@ fun TranscriptDetailScreen(
                                     }
 
                                     var enteredDrag = false
+                                    var completedBeforeTimeout = false
                                     var latestTargetMs = WaveformScrubPhysics.resolveTargetForViewportY(
                                         pointerY = down.position.y,
                                         visibleSlots = initialSlots,
@@ -1377,13 +1389,17 @@ fun TranscriptDetailScreen(
                                     var lastCrossedSegment = -1
                                     var lastSeekClockMs = 0L
 
-                                    val slopChange = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
-                                        change.consume()
-                                        enteredDrag = true
+                                    val slopChange = withTimeoutOrNull(150L) {
+                                        val res = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                                            change.consume()
+                                            enteredDrag = true
+                                        }
+                                        completedBeforeTimeout = true
+                                        res
                                     }
 
-                                    if (!enteredDrag || slopChange == null) {
-                                        // Quick tap on the waveform rail -> proportional seek inside segment
+                                    if (completedBeforeTimeout && (!enteredDrag || slopChange == null)) {
+                                        // Quick tap (<150ms) on the waveform rail -> proportional seek inside segment
                                         val tapTarget = WaveformScrubPhysics.resolveTargetForViewportY(
                                             pointerY = down.position.y,
                                             visibleSlots = buildVisibleSegmentSlots(),
@@ -1398,7 +1414,7 @@ fun TranscriptDetailScreen(
                                         return@awaitEachGesture
                                     }
 
-                                    // Vertical scrub drag active
+                                    // Either vertical drag started immediately OR user pressed-and-held (>=150ms) -> activate zoom + scrub
                                     try {
                                         autoFollowEnabled = false
                                         haptics.tick()
@@ -1446,7 +1462,7 @@ fun TranscriptDetailScreen(
                                             }
                                         }
 
-                                        applyPointerPosition(slopChange.position.y, forceSeek = true)
+                                        applyPointerPosition(slopChange?.position?.y ?: down.position.y, forceSeek = true)
 
                                         verticalDrag(down.id) { change ->
                                             change.consume()
@@ -1468,7 +1484,7 @@ fun TranscriptDetailScreen(
                     )
                 }
 
-                // Discrete edge auto-scroll speed badge tucked inside the left rail (zero overlap with transcript text)
+                // Discrete edge auto-scroll speed badge aligned with the 10dp waveform spine (zero overlap with transcript text)
                 if (waveformScrubState.isScrubbing && waveformScrubState.edgeDirection != 0) {
                     val badgeAlignment = if (waveformScrubState.edgeDirection < 0) {
                         Alignment.TopStart
@@ -1479,7 +1495,7 @@ fun TranscriptDetailScreen(
                         modifier = Modifier
                             .align(badgeAlignment)
                             .padding(
-                                start = 2.dp,
+                                start = 10.dp,
                                 top = if (waveformScrubState.edgeDirection < 0) 6.dp else 0.dp,
                                 bottom = if (waveformScrubState.edgeDirection > 0) 6.dp else 0.dp,
                             )
@@ -2189,6 +2205,7 @@ private fun ExportOptionRow(
 @Composable
 private fun StickyAudioPlayerBar(
     playback: PlaybackState,
+    waveformEnvelope: WaveformEnvelope = WaveformEnvelope.EMPTY,
     externalScrubMs: Long? = null,
     externalScrubSpeedMultiplier: Int? = null,
     onCycleSpeed: () -> Unit,
@@ -2215,11 +2232,15 @@ private fun StickyAudioPlayerBar(
         inactiveTrackColor = colors.secondary,
     )
 
-    Layout(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.card)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .background(colors.card),
+    ) {
+        Layout(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
         content = {
             IconButton(
                 onClick = onSkipBackward,
@@ -2438,6 +2459,20 @@ private fun StickyAudioPlayerBar(
             timestamps.placeRelative(sliderX, timestampsTop)
         }
     }
+
+        AnimatedVisibility(
+            visible = isWaveformScrubbing && !waveformEnvelope.isEmpty,
+            enter = expandVertically(animationSpec = tween(durationMillis = 150)) + fadeIn(animationSpec = tween(durationMillis = 120)),
+            exit = shrinkVertically(animationSpec = tween(durationMillis = 140)) + fadeOut(animationSpec = tween(durationMillis = 100)),
+        ) {
+            PlayerZoomMicroscope(
+                envelope = waveformEnvelope,
+                centerMs = displayedMs,
+                totalDurationMs = maxDuration,
+                speedMultiplier = externalScrubSpeedMultiplier ?: 1,
+            )
+        }
+    }
 }
 
 /**
@@ -2557,20 +2592,26 @@ private fun TimelineTranscriptRow(
 
     val timestampText = formatDurationMs(segment.startMs)
     val timestampHighlighted = isSegmentActive || activeSearchMatch != null || isEditing
-    val activeRowShape = RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp)
+    val activeRowShape = RoundedCornerShape(14.dp)
+    val animatedRailWidth by animateDpAsState(
+        targetValue = if (isScrubbing) 36.dp else 28.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "waveformRailWidth",
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(end = 20.dp)
+            .padding(start = 6.dp, end = 20.dp)
             .height(IntrinsicSize.Min)
             .clip(activeRowShape)
             .background(focusWashColor),
     ) {
-        // Left flush-left one-sided vertical waveform rail (32dp); gestures handled at viewport level for seamless cross-segment scrubbing
+        // Left one-sided vertical waveform rail inset 10dp from screen edge (6dp outer + 4dp wash inset)
         Box(
             modifier = Modifier
-                .width(32.dp)
+                .padding(start = 4.dp)
+                .width(animatedRailWidth)
                 .fillMaxHeight()
                 .semantics(mergeDescendants = true) {
                     role = Role.Button
@@ -2589,7 +2630,7 @@ private fun TimelineTranscriptRow(
                 isPlaybackReady = playbackReady,
                 isSegmentActive = isSegmentActive,
                 isPastSegment = isPastSegment,
-                railWidth = 32.dp,
+                railWidth = animatedRailWidth,
                 isScrubbing = isScrubbing,
             )
         }
