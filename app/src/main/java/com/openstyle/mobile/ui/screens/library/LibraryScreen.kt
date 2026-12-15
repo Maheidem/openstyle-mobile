@@ -31,7 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -41,7 +41,6 @@ import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -94,10 +93,12 @@ import com.openstyle.mobile.data.db.TranscriptionStatus
 import com.openstyle.mobile.model.ModelCatalog
 import com.openstyle.mobile.model.ModelInstallState
 import com.openstyle.mobile.ui.accessibility.AccessibilityLabels
+import com.openstyle.mobile.ui.components.CoralSignalDot
 import com.openstyle.mobile.ui.components.DashedEmptyState
 import com.openstyle.mobile.ui.components.EditorialButton
 import com.openstyle.mobile.ui.components.EditorialButtonStyle
 import com.openstyle.mobile.ui.components.EditorialCard
+import com.openstyle.mobile.ui.components.LiveEqualizer
 import com.openstyle.mobile.ui.components.EditorialProgressBar
 import com.openstyle.mobile.ui.components.LiveBadge
 import com.openstyle.mobile.ui.components.MonoEyebrow
@@ -331,21 +332,29 @@ fun LibraryScreen(
                         )
                     } else {
                         EditorialButton(
-                            text = if (liveState.isRecording) "Voltar à gravação" else "Gravar ao vivo",
+                            text = if (liveState.isRecording) {
+                                "${formatDurationMs(liveState.elapsedMs)} · Voltar"
+                            } else {
+                                "Gravar ao vivo"
+                            },
                             onClick = {
                                 haptics.confirm()
                                 if (hasInstalledModel) onStartRecord() else onOpenModels()
                             },
-                            style = if (liveState.isRecording) EditorialButtonStyle.LIVE else EditorialButtonStyle.PRIMARY,
+                            style = EditorialButtonStyle.PRIMARY,
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(1.12f)
                                 .heightIn(min = 52.dp),
                             leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Mic,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                                if (liveState.isRecording) {
+                                    CoralSignalDot(pulsing = !liveState.isPaused)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Mic,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             },
                         )
                         EditorialButton(
@@ -439,18 +448,30 @@ fun LibraryScreen(
                         }
                     }
                 } else {
-                    FlowRow(
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(
-                            modifier = Modifier.heightIn(min = 48.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             OpenstyleBrandMark(size = 20.dp)
-                            MonoEyebrow("OPENSTYLE · 100% LOCAL")
+                            Text(
+                                text = "OPENSTYLE · LOCAL",
+                                color = colors.mutedForeground,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                letterSpacing = 0.7.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         Box(
                             modifier = Modifier
@@ -685,24 +706,22 @@ fun LibraryScreen(
                                     if (isStarredFilter) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         ) {
                                             Icon(
-                                                imageVector = if (isSelected) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                                imageVector = if (isSelected || count > 0) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                                                 contentDescription = null,
-                                                tint = if (isSelected) colors.background else colors.mutedForeground,
+                                                tint = if (isSelected) colors.background else if (count > 0) colors.starAccent else colors.mutedForeground,
                                                 modifier = Modifier.size(14.dp),
                                             )
-                                            if (count > 0) {
-                                                Text(
-                                                    text = "$count",
-                                                    fontFamily = UrbanistFamily,
-                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                                    fontSize = 12.sp,
-                                                    lineHeight = 16.sp,
-                                                    color = if (isSelected) colors.background else colors.mutedForeground,
-                                                )
-                                            }
+                                            Text(
+                                                text = if (count > 0) "Favoritos ($count)" else "Favoritos",
+                                                fontFamily = UrbanistFamily,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                fontSize = 12.sp,
+                                                lineHeight = 16.sp,
+                                                color = if (isSelected) colors.background else colors.mutedForeground,
+                                            )
                                         }
                                     } else {
                                         Text(
@@ -721,51 +740,75 @@ fun LibraryScreen(
                 }
             }
 
-            if (availableTags.isNotEmpty()) {
-                item(key = "tag_filter_pills") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            // Calm white background recording banner with animated 5-bar coral equalizer + live elapsed clock
+            if (liveState.isRecording && !selectionMode) {
+                item(key = "live_recording_banner") {
+                    EditorialCard(
+                        onClick = {
+                            haptics.tick()
+                            onStartRecord()
+                        },
+                        padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                     ) {
-                        availableTags.forEach { tag ->
-                            val isSelected = selectedTag?.equals(tag, ignoreCase = true) == true
-                            Box(
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .semantics(mergeDescendants = true) {
-                                        role = Role.Button
-                                        selected = isSelected
-                                        contentDescription = AccessibilityLabels.tagFilterDescription(tag)
-                                    }
-                                    .clickable(role = Role.Button) {
-                                        haptics.tick()
-                                        selectedTag = if (isSelected) null else tag
-                                    },
-                                contentAlignment = Alignment.Center,
+                                    .weight(1f)
+                                    .padding(end = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(if (isSelected) colors.accentPassiveBg else colors.card)
-                                        .border(
-                                            1.dp,
-                                            if (isSelected) colors.accentPassiveBorder else colors.border,
-                                            RoundedCornerShape(999.dp),
-                                        )
-                                        .padding(horizontal = 11.dp, vertical = 5.dp),
-                                ) {
+                                LiveEqualizer(active = !liveState.isPaused)
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = "#$tag",
+                                        text = if (liveState.isPaused) "Gravação pausada em 2º plano" else "Gravando em 2º plano",
+                                        color = colors.foreground,
+                                        fontFamily = UrbanistFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        lineHeight = 18.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${formatDurationMs(liveState.elapsedMs)} · ${if (liveState.isPaused) "Toque para retomar" else "Transcrevendo ao vivo"}",
+                                        color = colors.mutedForeground,
                                         fontFamily = JetBrainsMonoFamily,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
-                                        color = if (isSelected) colors.accentPassiveInk else colors.mutedForeground,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(colors.background)
+                                    .border(1.dp, colors.border, RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "Abrir",
+                                    color = colors.foreground,
+                                    fontFamily = UrbanistFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 16.sp,
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                    contentDescription = null,
+                                    tint = colors.foreground,
+                                    modifier = Modifier.size(14.dp),
+                                )
                             }
                         }
                     }
@@ -1252,21 +1295,23 @@ private fun TranscriptionListCard(
     val colors = OpenstyleTheme.colors
     val isInProgress = TranscriptionStatus.isInProgress(item.status)
     val isLiveActive = item.status == TranscriptionStatus.RECORDING
-    val itemTags = remember(item.tagsJson) { TagCodec.decode(item.tagsJson) }
-    val starColor = if (colors.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+    val starColor = colors.starAccent
     val sourceLabel = when (item.source) {
         TranscriptionSource.LIVE -> "AO VIVO"
-        TranscriptionSource.SHARE -> "WHATSAPP · SHARE"
+        TranscriptionSource.SHARE -> "WHATSAPP"
         else -> "ARQUIVO"
     }
     val durationLabel = remember(item.durationMs) {
         if (item.durationMs > 0L) formatDurationMs(item.durationMs) else null
     }
+    val dateLabel = remember(item.createdAt) { formatRelativeDate(item.createdAt) }
+    val cleanMetaLine = remember(sourceLabel, durationLabel, dateLabel) {
+        listOfNotNull(sourceLabel, durationLabel, dateLabel).joinToString(" · ")
+    }
     val cardDescription = remember(
         item.title,
         durationLabel,
         item.isStarred,
-        itemTags,
         selectionMode,
         selected,
     ) {
@@ -1274,7 +1319,7 @@ private fun TranscriptionListCard(
             title = item.title,
             durationLabel = durationLabel,
             isStarred = item.isStarred,
-            tags = itemTags,
+            tags = emptyList(),
             inSelectionMode = selectionMode,
             isSelected = selected,
         )
@@ -1290,7 +1335,7 @@ private fun TranscriptionListCard(
             }
         },
         highlighted = selected || (isInProgress && !isLiveActive),
-        liveHighlighted = isLiveActive,
+        liveHighlighted = false,
         onClick = onClick,
         onLongClick = onLongPress,
         padding = PaddingValues(16.dp),
@@ -1300,10 +1345,12 @@ private fun TranscriptionListCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FlowRow(
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (selectionMode) {
                     Box(
@@ -1329,42 +1376,36 @@ private fun TranscriptionListCard(
                     }
                 }
                 when {
-                    isLiveActive -> LiveBadge(text = sourceLabel, showDot = true)
+                    isLiveActive -> LiveBadge(text = "AO VIVO", showDot = true)
                     isInProgress -> PassiveBadge(text = sourceLabel, showDot = true)
-                    else -> NeutralBadge(text = sourceLabel)
-                }
-                if (durationLabel != null) {
-                    NeutralBadge(text = durationLabel)
-                }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = formatRelativeDate(item.createdAt),
-                    color = colors.mutedForeground,
-                    fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.sp,
-                    letterSpacing = 0.5.sp,
-                )
-                IconButton(
-                    onClick = onToggleStar,
-                    enabled = !selectionMode,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(
-                        imageVector = if (item.isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                        contentDescription = if (item.isStarred) {
-                            "Remover ${item.title} dos favoritos"
-                        } else {
-                            "Favoritar ${item.title}"
-                        },
-                        tint = if (item.isStarred) starColor else colors.mutedForeground.copy(alpha = if (selectionMode) 0.4f else 0.75f),
-                        modifier = Modifier.size(20.dp),
+                    else -> Text(
+                        text = cleanMetaLine,
+                        color = colors.mutedForeground,
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            IconButton(
+                onClick = onToggleStar,
+                enabled = !selectionMode,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = if (item.isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                    contentDescription = if (item.isStarred) {
+                        "Remover ${item.title} dos favoritos"
+                    } else {
+                        "Favoritar ${item.title}"
+                    },
+                    tint = if (item.isStarred) starColor else colors.mutedForeground.copy(alpha = if (selectionMode) 0.4f else 0.7f),
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
 
@@ -1381,18 +1422,29 @@ private fun TranscriptionListCard(
             overflow = TextOverflow.Ellipsis,
         )
 
-        if (isInProgress) {
+        if (isLiveActive) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LiveEqualizer(active = true)
+                MonoEyebrow(
+                    text = "TRANSCREVENDO AO VIVO...",
+                    color = colors.mutedForeground,
+                )
+            }
+        } else if (isInProgress) {
             Spacer(modifier = Modifier.height(10.dp))
             val frac = if (item.totalChunks > 0) {
                 item.completedChunks.toFloat() / item.totalChunks.toFloat()
             } else {
                 0.2f
             }
-            EditorialProgressBar(progress = frac, isLive = isLiveActive)
+            EditorialProgressBar(progress = frac, isLive = false)
             Spacer(modifier = Modifier.height(6.dp))
             val statusMsg = when (item.status) {
                 TranscriptionStatus.DECODING -> "DECODIFICANDO ÁUDIO..."
-                TranscriptionStatus.RECORDING -> "GRAVANDO AO VIVO..."
                 TranscriptionStatus.TRANSCRIBING -> if (item.totalChunks > 0) {
                     "TRANSCREVENDO TRECHO ${item.completedChunks} / ${item.totalChunks}"
                 } else {
@@ -1402,7 +1454,7 @@ private fun TranscriptionListCard(
             }
             MonoEyebrow(
                 text = statusMsg,
-                color = if (isLiveActive) colors.live else colors.accentPassiveInk,
+                color = colors.accentPassiveInk,
             )
         } else if (item.status == TranscriptionStatus.FAILED || item.status == TranscriptionStatus.INTERRUPTED) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -1413,52 +1465,16 @@ private fun TranscriptionListCard(
         }
 
         if (item.fullText.isNotBlank()) {
-            Spacer(modifier = Modifier.height(7.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = item.fullText.replace('\n', ' '),
                 color = colors.mutedForeground,
                 fontFamily = UrbanistFamily,
                 fontSize = 13.5.sp,
                 lineHeight = 20.sp,
-                maxLines = 3,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-
-        if (itemTags.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                itemTags.take(3).forEach { tag ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(colors.secondary)
-                            .border(1.dp, colors.border, RoundedCornerShape(999.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    ) {
-                        Text(
-                            text = "#$tag",
-                            color = colors.mutedForeground,
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.5.sp,
-                            lineHeight = 15.sp,
-                        )
-                    }
-                }
-                if (itemTags.size > 3) {
-                    Text(
-                        text = "+${itemTags.size - 3}",
-                        color = colors.mutedForeground,
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.sp,
-                    )
-                }
-            }
         }
     }
 }

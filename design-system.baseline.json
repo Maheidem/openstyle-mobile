@@ -1,33 +1,21 @@
 {
-  "comment": "Ratchet baseline for legacy violations predating Openstyle Design System v1.0. RULE: Counts may ONLY decrease toward 0, never increase. Any new file or extra occurrence fails check-design-system.sh and DesignSystemConformanceTest.",
+  "comment": "Ratchet baseline locked at ZERO across all 5 rules after Openstyle Design System v1.0 rollout. Any violation fails check-design-system.sh, pre-commit, and DesignSystemConformanceTest.",
   "rules": {
     "rawColorHexInScreens": {
-      "maxTotal": 2,
-      "allowedByFile": {
-        "app/src/main/java/com/openstyle/mobile/ui/screens/library/LibraryScreen.kt": 1,
-        "app/src/main/java/com/openstyle/mobile/ui/screens/detail/TranscriptDetailScreen.kt": 1
-      }
+      "maxTotal": 0,
+      "allowedByFile": {}
     },
     "editorialButtonLiveInScreens": {
-      "maxTotal": 3,
-      "allowedByFile": {
-        "app/src/main/java/com/openstyle/mobile/ui/screens/library/LibraryScreen.kt": 1,
-        "app/src/main/java/com/openstyle/mobile/ui/screens/record/LiveRecordingScreen.kt": 1,
-        "app/src/main/java/com/openstyle/mobile/ui/screens/onboarding/OnboardingScreen.kt": 1
-      }
+      "maxTotal": 0,
+      "allowedByFile": {}
     },
     "bibliotecaBackLabel": {
-      "maxTotal": 2,
-      "allowedByFile": {
-        "app/src/main/java/com/openstyle/mobile/ui/screens/detail/TranscriptDetailScreen.kt": 1,
-        "app/src/main/java/com/openstyle/mobile/ui/screens/models/ModelsSettingsScreen.kt": 1
-      }
+      "maxTotal": 0,
+      "allowedByFile": {}
     },
     "starBorderIconMismatch": {
-      "maxTotal": 1,
-      "allowedByFile": {
-        "app/src/main/java/com/openstyle/mobile/ui/screens/library/LibraryScreen.kt": 1
-      }
+      "maxTotal": 0,
+      "allowedByFile": {}
     },
     "animateColorToTransparent": {
       "maxTotal": 0,

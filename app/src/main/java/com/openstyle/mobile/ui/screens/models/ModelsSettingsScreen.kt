@@ -68,6 +68,7 @@ import com.openstyle.mobile.ui.components.EditorialProgressBar
 import com.openstyle.mobile.ui.components.FiveDotMeter
 import com.openstyle.mobile.ui.components.MonoEyebrow
 import com.openstyle.mobile.ui.components.NeutralBadge
+import com.openstyle.mobile.ui.components.OpenstyleTopNavBar
 import com.openstyle.mobile.ui.components.PageHeader
 import com.openstyle.mobile.ui.components.PassiveBadge
 import com.openstyle.mobile.ui.components.SegmentedControl
@@ -111,41 +112,32 @@ fun ModelsSettingsScreen(
     Scaffold(
         containerColor = colors.background,
     ) { innerPadding ->
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "top_nav") {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onBack)
-                        .padding(vertical = 6.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Voltar",
-                        tint = colors.foreground,
-                        modifier = Modifier.size(18.dp),
+            OpenstyleTopNavBar(
+                onBack = onBack,
+                backContentDescription = "Voltar para a biblioteca",
+            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "top_nav") {
+                    MonoEyebrow("100% LOCAL · SEM NUVEM")
+                    Spacer(modifier = Modifier.height(6.dp))
+                    PageHeader(
+                        title = "Modelos",
+                        subtitle = "Escolha seu modelo de transcrição. Todo o processamento acontece no seu aparelho.",
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    MonoEyebrow("BIBLIOTECA", color = colors.foreground)
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                MonoEyebrow("100% LOCAL · SEM NUVEM")
-                Spacer(modifier = Modifier.height(6.dp))
-                PageHeader(
-                    title = "Modelos",
-                    subtitle = "Escolha seu modelo de transcrição. Todo o processamento acontece no seu aparelho.",
-                )
-            }
 
             item(key = "catalog_eyebrow") {
                 MonoEyebrow("MODELOS DE TRANSCRIÇÃO")
@@ -511,6 +503,7 @@ fun ModelsSettingsScreen(
             }
 
             item(key = "end_pad") { Spacer(modifier = Modifier.height(16.dp)) }
+        }
         }
     }
 }

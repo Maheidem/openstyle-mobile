@@ -18,17 +18,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -434,8 +440,185 @@ enum class EditorialButtonStyle {
     PRIMARY,
     SECONDARY,
     OUTLINE,
-    LIVE,
     DESTRUCTIVE_OUTLINE,
+}
+
+/**
+ * Standardized Level 1 global navigation bar (Openstyle Design System v1.0).
+ * Minimum height 56.dp + crisp 1.dp bottom hairline + generous 48.dp circular Back affordance
+ * (never renders a misleading "BIBLIOTECA" text label beside the back arrow).
+ */
+@Composable
+fun OpenstyleTopNavBar(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    backContentDescription: String = "Voltar para a biblioteca",
+    contextContent: (@Composable RowScope.() -> Unit)? = null,
+    actions: (@Composable RowScope.() -> Unit)? = null,
+    showBottomDivider: Boolean = true,
+) {
+    val colors = OpenstyleTheme.colors
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.background),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            contentDescription = backContentDescription
+                        }
+                        .clickable(role = Role.Button, onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(colors.card)
+                            .border(1.dp, colors.border, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = null,
+                            tint = colors.foreground,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                if (contextContent != null) {
+                    contextContent()
+                }
+            }
+            if (actions != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    content = actions,
+                )
+            }
+        }
+        if (showBottomDivider) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = colors.border.copy(alpha = 0.72f),
+            )
+        }
+    }
+}
+
+/**
+ * Coral Fence live recording pulsing dot for dark-ink PRIMARY CTAs and live status headers.
+ */
+@Composable
+fun CoralSignalDot(
+    modifier: Modifier = Modifier,
+    size: Dp = 8.dp,
+    pulsing: Boolean = true,
+) {
+    val colors = OpenstyleTheme.colors
+    val animate = pulsing && LocalAnimationsEnabled.current
+    val alphaValue = if (animate) {
+        val transition = rememberInfiniteTransition(label = "coral_signal_dot")
+        val animated by transition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 0.35f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 850),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "coral_dot_alpha",
+        )
+        animated
+    } else {
+        1.0f
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .alpha(alphaValue)
+            .clip(CircleShape)
+            .background(colors.brandCoral),
+    )
+}
+
+/**
+ * Coral Fence rounded stop square for dark-ink PRIMARY "Finalizar" buttons (never full-width red).
+ */
+@Composable
+fun CoralStopSquare(
+    modifier: Modifier = Modifier,
+    size: Dp = 10.dp,
+) {
+    val colors = OpenstyleTheme.colors
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(2.dp))
+            .background(colors.brandCoral),
+    )
+}
+
+/**
+ * Animated 5-bar Coral mini-equalizer for calm white background-recording banner.
+ * Respects LocalAnimationsEnabled for reduced-motion and deterministic tests.
+ */
+@Composable
+fun LiveEqualizer(
+    modifier: Modifier = Modifier,
+    active: Boolean = true,
+) {
+    val colors = OpenstyleTheme.colors
+    val animate = active && LocalAnimationsEnabled.current
+    val baseHeights = listOf(0.42f, 0.85f, 0.58f, 0.96f, 0.48f)
+    val transition = if (animate) rememberInfiniteTransition(label = "live_eq") else null
+    val phases = baseHeights.mapIndexed { idx, base ->
+        if (transition != null) {
+            val animated by transition.animateFloat(
+                initialValue = (base * 0.48f).coerceAtLeast(0.25f),
+                targetValue = base,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 520 + idx * 95),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "live_eq_bar_$idx",
+            )
+            animated
+        } else {
+            if (active) base else 0.32f
+        }
+    }
+    Row(
+        modifier = modifier.height(22.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        phases.forEach { frac ->
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height((22f * frac).dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (active) colors.brandCoral else colors.mutedForeground),
+            )
+        }
+    }
 }
 
 @Composable
@@ -464,11 +647,10 @@ fun EditorialButton(
         )
 
     when (style) {
-        EditorialButtonStyle.PRIMARY, EditorialButtonStyle.SECONDARY, EditorialButtonStyle.LIVE -> {
+        EditorialButtonStyle.PRIMARY, EditorialButtonStyle.SECONDARY -> {
             val (container, content) = when (style) {
                 EditorialButtonStyle.PRIMARY -> colors.primary to colors.primaryForeground
                 EditorialButtonStyle.SECONDARY -> colors.secondary to colors.foreground
-                EditorialButtonStyle.LIVE -> colors.live to colors.liveForeground
                 else -> colors.primary to colors.primaryForeground
             }
             Button(

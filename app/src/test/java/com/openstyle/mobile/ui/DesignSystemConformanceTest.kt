@@ -93,10 +93,12 @@ class DesignSystemConformanceTest {
             Triple("accentPassiveBg", tokenPair("focus", "wash"), MacLightColors.accentPassiveBg to MacDarkColors.accentPassiveBg),
             Triple("accentPassiveInk", tokenPair("focus", "ink"), MacLightColors.accentPassiveInk to MacDarkColors.accentPassiveInk),
             Triple("accentPassiveBorder", tokenPair("focus", "border"), MacLightColors.accentPassiveBorder to MacDarkColors.accentPassiveBorder),
+            Triple("brandCoral", tokenPair("live", "brandCoral"), MacLightColors.brandCoral to MacDarkColors.brandCoral),
             Triple("live", tokenPair("live", "signal"), MacLightColors.live to MacDarkColors.live),
             Triple("liveTint", tokenPair("live", "tint"), MacLightColors.liveTint to MacDarkColors.liveTint),
             Triple("liveBorder", tokenPair("live", "border"), MacLightColors.liveBorder to MacDarkColors.liveBorder),
             Triple("destructive", tokenPair("feedback", "destructive"), MacLightColors.destructive to MacDarkColors.destructive),
+            Triple("starAccent", tokenPair("feedback", "starAccent"), MacLightColors.starAccent to MacDarkColors.starAccent),
             Triple("darkCapsuleBg", tokenPair("neutral", "darkCapsuleBg"), MacLightColors.darkCapsuleBg to MacDarkColors.darkCapsuleBg),
             Triple("darkCapsuleInk", tokenPair("neutral", "darkCapsuleInk"), MacLightColors.darkCapsuleInk to MacDarkColors.darkCapsuleInk),
         )

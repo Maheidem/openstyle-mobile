@@ -93,10 +93,12 @@ const colorBindings = [
   ["accentPassiveBg", tokens.color.focus.wash],
   ["accentPassiveInk", tokens.color.focus.ink],
   ["accentPassiveBorder", tokens.color.focus.border],
+  ["brandCoral", tokens.color.live.brandCoral],
   ["live", tokens.color.live.signal],
   ["liveTint", tokens.color.live.tint],
   ["liveBorder", tokens.color.live.border],
   ["destructive", tokens.color.feedback.destructive],
+  ["starAccent", tokens.color.feedback.starAccent],
   ["darkCapsuleBg", tokens.color.neutral.darkCapsuleBg],
   ["darkCapsuleInk", tokens.color.neutral.darkCapsuleInk],
 ];

@@ -78,7 +78,9 @@ import com.openstyle.mobile.model.ModelCatalog
 import com.openstyle.mobile.model.ModelDownloader
 import com.openstyle.mobile.model.ModelFamily
 import com.openstyle.mobile.model.ModelInstallState
+import com.openstyle.mobile.ui.components.CoralStopSquare
 import com.openstyle.mobile.ui.components.EditorialButton
+import com.openstyle.mobile.ui.components.CoralStopSquare
 import com.openstyle.mobile.ui.components.EditorialButtonStyle
 import com.openstyle.mobile.ui.components.EditorialCard
 import com.openstyle.mobile.ui.components.EditorialProgressBar
@@ -1073,10 +1075,10 @@ fun OnboardingScreen(
                                                 haptics.confirm()
                                                 stopVoiceTestRequested = true
                                             },
-                                            style = EditorialButtonStyle.LIVE,
+                                            style = EditorialButtonStyle.PRIMARY,
                                             modifier = Modifier.fillMaxWidth(),
                                             leadingIcon = {
-                                                Icon(Icons.Outlined.Stop, contentDescription = null, modifier = Modifier.size(17.dp))
+                                                CoralStopSquare()
                                             },
                                         )
                                     }

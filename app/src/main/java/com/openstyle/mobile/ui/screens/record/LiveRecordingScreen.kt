@@ -5,12 +5,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,14 +53,15 @@ import com.openstyle.mobile.audio.LivePartialDraft
 import com.openstyle.mobile.data.db.TranscriptionStatus
 import com.openstyle.mobile.model.ModelCatalog
 import com.openstyle.mobile.service.TranscriptionService
+import com.openstyle.mobile.ui.components.CoralSignalDot
+import com.openstyle.mobile.ui.components.CoralStopSquare
 import com.openstyle.mobile.ui.components.DashedEmptyState
 import com.openstyle.mobile.ui.components.EditorialButton
 import com.openstyle.mobile.ui.components.EditorialButtonStyle
-import com.openstyle.mobile.ui.components.EditorialCard
 import com.openstyle.mobile.ui.components.LiveBadge
 import com.openstyle.mobile.ui.components.MonoEyebrow
 import com.openstyle.mobile.ui.components.NeutralBadge
-import com.openstyle.mobile.ui.components.PageHeader
+import com.openstyle.mobile.ui.components.OpenstyleTopNavBar
 import com.openstyle.mobile.ui.components.formatDurationMs
 import com.openstyle.mobile.ui.components.rememberOpenstyleHaptics
 import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
@@ -81,9 +84,17 @@ fun LiveRecordingScreen(
     var showBackConfirmDialog by remember { mutableStateOf(false) }
 
     val liveState by container.liveRecorder.state.collectAsState()
+    val handleBackNavigation: () -> Unit = {
+        if (liveState.isRecording && !liveState.isStopping) {
+            showBackConfirmDialog = true
+        } else {
+            onKeepInBackground()
+        }
+    }
     BackHandler(enabled = liveState.isRecording && !liveState.isStopping) {
         showBackConfirmDialog = true
     }
+
     val entity by remember(transcriptionId) {
         container.repository.observeById(transcriptionId)
     }.collectAsState(initial = null)
@@ -107,6 +118,18 @@ fun LiveRecordingScreen(
     LaunchedEffect(entity?.status) {
         if (entity?.status == TranscriptionStatus.DONE && previewPartialDraft == null) {
             onFinishedNavigateToDetail(transcriptionId)
+        }
+    }
+
+    val modelBadge = remember(liveState.activeModelLabel, liveState.language, entity?.modelLabel, entity?.language) {
+        buildString {
+            append(
+                ModelCatalog.friendlyDisplayLabel(
+                    liveState.activeModelLabel.ifBlank { entity?.modelLabel ?: "COHERE 2.0" },
+                ),
+            )
+            append(" · ")
+            append((liveState.language.ifBlank { entity?.language ?: "auto" }).uppercase(Locale.US))
         }
     }
 
@@ -138,7 +161,9 @@ fun LiveRecordingScreen(
                         },
                         style = EditorialButtonStyle.OUTLINE,
                         enabled = !liveState.isStopping,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp),
                         leadingIcon = {
                             Icon(
                                 imageVector = if (liveState.isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
@@ -153,15 +178,13 @@ fun LiveRecordingScreen(
                             haptics.confirm()
                             TranscriptionService.stopLiveRecording(context)
                         },
-                        style = EditorialButtonStyle.LIVE,
+                        style = EditorialButtonStyle.PRIMARY,
                         enabled = !liveState.isStopping,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp),
                         leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Stop,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            CoralStopSquare()
                         },
                     )
                 }
@@ -172,79 +195,77 @@ fun LiveRecordingScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(innerPadding)
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(innerPadding),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (liveState.isPaused) {
-                    NeutralBadge(text = "PAUSADO")
-                } else {
-                    LiveBadge(
-                        text = if (liveState.isStopping) "FINALIZANDO" else "AO VIVO",
-                        showDot = !liveState.isStopping,
+            // 1. Standardized Level 1 OpenstyleTopNavBar (56dp + 1dp hairline)
+            OpenstyleTopNavBar(
+                onBack = handleBackNavigation,
+                backContentDescription = "Voltar para a biblioteca",
+                contextContent = {
+                    if (liveState.isPaused) {
+                        NeutralBadge(text = "PAUSADO")
+                    } else {
+                        LiveBadge(
+                            text = if (liveState.isStopping) "FINALIZANDO" else "AO VIVO",
+                            showDot = !liveState.isStopping,
+                        )
+                    }
+                },
+                actions = {
+                    MonoEyebrow(
+                        text = modelBadge,
+                        color = colors.mutedForeground,
+                        modifier = Modifier.padding(end = 6.dp),
                     )
-                }
-                val modelBadge = buildString {
-                    append(
-                        ModelCatalog.friendlyDisplayLabel(
-                            liveState.activeModelLabel.ifBlank { entity?.modelLabel ?: "COHERE 2.0" },
-                        ),
-                    )
-                    append(" · ")
-                    append((liveState.language.ifBlank { entity?.language ?: "auto" }).uppercase(Locale.US))
-                }
-                NeutralBadge(text = modelBadge)
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            PageHeader(
-                title = when {
-                    liveState.isStopping -> "Finalizando"
-                    liveState.isPaused -> "Gravação pausada"
-                    else -> "Gravando"
                 },
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            EditorialCard(
-                liveHighlighted = !liveState.isPaused,
-                padding = PaddingValues(16.dp),
+            // 2. Unboxed Live Recording Stage (no red card wrapper)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = formatDurationMs(liveState.elapsedMs),
-                        fontFamily = SpaceGroteskFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 36.sp,
-                        lineHeight = 38.sp,
-                        letterSpacing = (-0.5).sp,
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 40.sp,
+                        lineHeight = 46.sp,
+                        letterSpacing = (-1.0).sp,
                         color = colors.foreground,
                     )
                     val statusText = when {
-                        liveState.isStopping -> "FINALIZANDO ÚLTIMO TRECHO..."
+                        liveState.isStopping -> "FINALIZANDO..."
                         liveState.isProcessingUtterance -> "FECHANDO FRASE..."
-                        liveState.isUpdatingPartial -> "ATUALIZANDO RASCUNHO..."
-                        liveState.isPaused -> "MICROFONE EM PAUSA"
-                        else -> "ESCUTANDO MICROFONE"
+                        liveState.isUpdatingPartial -> "ATUALIZANDO..."
+                        liveState.isPaused -> "EM PAUSA"
+                        else -> "ESCUTANDO VOZ"
                     }
-                    MonoEyebrow(
-                        text = statusText,
-                        color = if (liveState.isPaused) colors.mutedForeground else colors.live,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (!liveState.isPaused && !liveState.isStopping) {
+                            CoralSignalDot(size = 7.dp, pulsing = true)
+                        }
+                        MonoEyebrow(
+                            text = statusText,
+                            color = colors.mutedForeground,
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                // Coral-fenced live audio meter bars
+                // Fluid continuous live waveform: muted history -> Blue Fence active speech -> Coral live tip
+                val bars = liveState.waveformBars
+                val tipStart = (bars.size - 3).coerceAtLeast(0)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -252,125 +273,164 @@ fun LiveRecordingScreen(
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    liveState.waveformBars.forEach { amplitude ->
-                        val frac = amplitude.coerceIn(0.08f, 1.0f)
+                    bars.forEachIndexed { idx, amplitude ->
+                        val frac = amplitude.coerceIn(0.10f, 1.0f)
+                        val barColor = when {
+                            liveState.isPaused || frac <= 0.16f -> colors.border
+                            idx >= tipStart -> colors.brandCoral
+                            else -> colors.ring
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height((40f * frac).dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (!liveState.isPaused && frac > 0.16f) {
-                                        colors.live
-                                    } else {
-                                        colors.border
-                                    },
-                                ),
+                                .background(barColor),
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MonoEyebrow("TRANSCRIÇÃO EM TEMPO REAL")
-                if (visiblePartial != null) {
-                    MonoEyebrow("RASCUNHO ATIVO", color = colors.mutedForeground)
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(thickness = 1.dp, color = colors.border.copy(alpha = 0.72f))
 
-            if (segments.isEmpty() && visiblePartial == null) {
-                DashedEmptyState(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Fale naturalmente",
-                        fontFamily = SpaceGroteskFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 20.sp,
-                        color = colors.foreground,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Rascunhos em itálico aparecem a cada ~3 s enquanto você fala e se fixam pontuados após uma pausa curta.",
-                        fontFamily = UrbanistFamily,
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp,
-                        color = colors.mutedForeground,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            } else {
-                EditorialCard(
-                    modifier = Modifier.weight(1f),
-                    padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            // 3. Unboxed Live Transcript Stream (shared 16.5sp reading rhythm with Detail)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 20.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    MonoEyebrow("TRANSCRIÇÃO AO VIVO")
+                    if (visiblePartial != null) {
+                        MonoEyebrow("RASCUNHO ATIVO", color = colors.accentPassiveInk)
+                    }
+                }
+
+                if (segments.isEmpty() && visiblePartial == null) {
+                    DashedEmptyState(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(bottom = 16.dp),
+                    ) {
+                        Text(
+                            text = "Fale naturalmente",
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 20.sp,
+                            color = colors.foreground,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Rascunhos em itálico aparecem enquanto você fala e se fixam pontuados após uma pausa curta.",
+                            fontFamily = UrbanistFamily,
+                            fontSize = 13.5.sp,
+                            lineHeight = 20.sp,
+                            color = colors.mutedForeground,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(vertical = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(top = 2.dp, bottom = 20.dp),
                     ) {
                         items(segments, key = { it.id }) { seg ->
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                                    .padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Text(
-                                    text = formatDurationMs(seg.startMs),
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 12.sp,
-                                    lineHeight = 16.sp,
-                                    color = colors.mutedForeground,
+                                Box(
                                     modifier = Modifier
-                                        .width(52.dp)
-                                        .padding(top = 4.dp),
+                                        .width(2.5.dp)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(colors.border),
                                 )
-                                Text(
-                                    text = seg.text,
-                                    fontFamily = UrbanistFamily,
-                                    fontWeight = FontWeight.Normal,
-                                    fontSize = 15.5.sp,
-                                    lineHeight = 23.sp,
-                                    color = colors.foreground,
+                                Column(
                                     modifier = Modifier.weight(1f),
-                                )
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = formatDurationMs(seg.startMs),
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 15.sp,
+                                        color = colors.mutedForeground,
+                                    )
+                                    Text(
+                                        text = seg.text,
+                                        fontFamily = UrbanistFamily,
+                                        fontWeight = FontWeight.Normal,
+                                        fontSize = 16.5.sp,
+                                        lineHeight = 26.sp,
+                                        color = colors.foreground,
+                                    )
+                                }
                             }
                         }
 
                         if (visiblePartial != null) {
                             item(key = "live_partial_${visiblePartial.chunkIndex}") {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.Top,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Min)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(colors.accentPassiveBg)
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Text(
-                                        text = formatDurationMs(visiblePartial.startMs),
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
-                                        color = colors.live,
+                                    Box(
                                         modifier = Modifier
-                                            .width(52.dp)
-                                            .padding(top = 4.dp),
+                                            .width(3.dp)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(colors.ring),
                                     )
-                                    Text(
-                                        text = "${visiblePartial.text} …",
-                                        fontFamily = UrbanistFamily,
-                                        fontWeight = FontWeight.Normal,
-                                        fontStyle = FontStyle.Italic,
-                                        fontSize = 15.5.sp,
-                                        lineHeight = 23.sp,
-                                        color = colors.mutedForeground,
+                                    Column(
                                         modifier = Modifier.weight(1f),
-                                    )
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            CoralSignalDot(size = 6.dp, pulsing = !liveState.isPaused)
+                                            Text(
+                                                text = "${formatDurationMs(visiblePartial.startMs)} · OUVINDO",
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 11.5.sp,
+                                                lineHeight = 15.sp,
+                                                letterSpacing = 0.7.sp,
+                                                color = colors.accentPassiveInk,
+                                            )
+                                        }
+                                        Text(
+                                            text = "${visiblePartial.text} …",
+                                            fontFamily = UrbanistFamily,
+                                            fontWeight = FontWeight.Normal,
+                                            fontStyle = FontStyle.Italic,
+                                            fontSize = 16.5.sp,
+                                            lineHeight = 26.sp,
+                                            color = colors.foreground,
+                                        )
+                                    }
                                 }
                             }
                         }
