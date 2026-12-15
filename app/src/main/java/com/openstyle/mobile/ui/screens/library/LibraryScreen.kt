@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -50,8 +52,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -121,6 +125,8 @@ fun LibraryScreen(
     onImportAudio: () -> Unit,
     onOpenDetail: (id: String, searchQuery: String) -> Unit,
     onOpenModels: () -> Unit,
+    pendingUndoDeleteIds: List<String> = emptyList(),
+    onConsumePendingUndo: () -> Unit = {},
 ) {
     val colors = OpenstyleTheme.colors
     val haptics = rememberOpenstyleHaptics()
@@ -202,19 +208,45 @@ fun LibraryScreen(
         exitSelection()
     }
 
+    LaunchedEffect(pendingUndoDeleteIds) {
+        if (pendingUndoDeleteIds.isNotEmpty()) {
+            val ids = pendingUndoDeleteIds.toList()
+            onConsumePendingUndo()
+            val result = snackbarHostState.showSnackbar(
+                message = if (ids.size == 1) {
+                    "Gravação movida para a Lixeira."
+                } else {
+                    "${ids.size} gravações movidas para a Lixeira."
+                },
+                actionLabel = "Desfazer",
+                duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                haptics.confirm()
+                ids.forEach { container.repository.restore(it) }
+            }
+        }
+    }
+
     fun deleteSelected() {
         val ids = selectedIds.toList()
         if (ids.isEmpty()) return
+        exitSelection()
         scope.launch {
             ids.forEach { container.repository.delete(it) }
-            snackbarHostState.showSnackbar(
-                if (ids.size == 1) {
+            val result = snackbarHostState.showSnackbar(
+                message = if (ids.size == 1) {
                     "1 gravação movida para a Lixeira."
                 } else {
                     "${ids.size} gravações movidas para a Lixeira."
                 },
+                actionLabel = "Desfazer",
+                duration = SnackbarDuration.Long,
             )
-            exitSelection()
+            if (result == SnackbarResult.ActionPerformed) {
+                haptics.confirm()
+                ids.forEach { container.repository.restore(it) }
+            }
         }
     }
 
@@ -459,8 +491,8 @@ fun LibraryScreen(
                                     color = if (hasInstalledModel) colors.accentPassiveInk else colors.foreground,
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 10.sp,
-                                    lineHeight = 13.sp,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 15.sp,
                                     letterSpacing = 0.7.sp,
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
@@ -491,13 +523,15 @@ fun LibraryScreen(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        TrashHeaderChip(
-                            count = trashedTranscriptions.size,
-                            onClick = {
-                                haptics.tick()
-                                showTrashSheet = true
-                            },
-                        )
+                        if (trashedTranscriptions.isNotEmpty()) {
+                            TrashHeaderChip(
+                                count = trashedTranscriptions.size,
+                                onClick = {
+                                    haptics.tick()
+                                    showTrashSheet = true
+                                },
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(5.dp))
                     Text(
@@ -609,7 +643,7 @@ fun LibraryScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val filterItems = listOf(
@@ -620,6 +654,7 @@ fun LibraryScreen(
                         )
                         filterItems.forEach { (filter, label, count) ->
                             val isSelected = selectedFilter == filter
+                            val isStarredFilter = filter == LibraryFilter.STARRED
                             Box(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
@@ -645,16 +680,40 @@ fun LibraryScreen(
                                             if (isSelected) colors.foreground else colors.border,
                                             RoundedCornerShape(999.dp),
                                         )
-                                        .padding(horizontal = 13.dp, vertical = 6.dp),
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                 ) {
-                                    Text(
-                                        text = "$label ($count)",
-                                        fontFamily = UrbanistFamily,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        fontSize = 12.5.sp,
-                                        lineHeight = 16.sp,
-                                        color = if (isSelected) colors.background else colors.mutedForeground,
-                                    )
+                                    if (isStarredFilter) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isSelected) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                                contentDescription = null,
+                                                tint = if (isSelected) colors.background else colors.mutedForeground,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            if (count > 0) {
+                                                Text(
+                                                    text = "$count",
+                                                    fontFamily = UrbanistFamily,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    fontSize = 12.sp,
+                                                    lineHeight = 16.sp,
+                                                    color = if (isSelected) colors.background else colors.mutedForeground,
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Text(
+                                            text = if (count > 0) "$label ($count)" else label,
+                                            fontFamily = UrbanistFamily,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp,
+                                            color = if (isSelected) colors.background else colors.mutedForeground,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -702,8 +761,8 @@ fun LibraryScreen(
                                         text = "#$tag",
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        fontSize = 11.sp,
-                                        lineHeight = 14.sp,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
                                         color = if (isSelected) colors.accentPassiveInk else colors.mutedForeground,
                                     )
                                 }
@@ -1128,7 +1187,8 @@ private fun TrashedTranscriptionCard(
             text = "$deletedLabel · $expiryLabel",
             color = colors.mutedForeground,
             fontFamily = JetBrainsMonoFamily,
-            fontSize = 10.sp,
+            fontSize = 11.5.sp,
+            lineHeight = 15.sp,
             letterSpacing = 0.5.sp,
         )
         Spacer(modifier = Modifier.height(12.dp))
@@ -1235,12 +1295,13 @@ private fun TranscriptionListCard(
         onLongClick = onLongPress,
         padding = PaddingValues(16.dp),
     ) {
-        FlowRow(
+        Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             FlowRow(
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -1284,14 +1345,14 @@ private fun TranscriptionListCard(
                     text = formatRelativeDate(item.createdAt),
                     color = colors.mutedForeground,
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 10.sp,
-                    lineHeight = 13.sp,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
                     letterSpacing = 0.5.sp,
                 )
                 IconButton(
                     onClick = onToggleStar,
                     enabled = !selectionMode,
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    modifier = Modifier.size(32.dp),
                 ) {
                     Icon(
                         imageVector = if (item.isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
@@ -1307,7 +1368,7 @@ private fun TranscriptionListCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Text(
             text = item.title,
@@ -1383,8 +1444,8 @@ private fun TranscriptionListCard(
                             color = colors.mutedForeground,
                             fontFamily = JetBrainsMonoFamily,
                             fontWeight = FontWeight.Medium,
-                            fontSize = 10.sp,
-                            lineHeight = 13.sp,
+                            fontSize = 11.5.sp,
+                            lineHeight = 15.sp,
                         )
                     }
                 }
@@ -1393,33 +1454,11 @@ private fun TranscriptionListCard(
                         text = "+${itemTags.size - 3}",
                         color = colors.mutedForeground,
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
                     )
                 }
             }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-        val meta = buildString {
-            if (item.modelLabel.isNotBlank()) append(ModelCatalog.friendlyDisplayLabel(item.modelLabel))
-            if (item.language.isNotBlank()) {
-                if (isNotEmpty()) append(" · ")
-                append(item.language.uppercase(Locale.US))
-            }
-            if (item.rtf != null && item.rtf > 0.0) {
-                if (isNotEmpty()) append(" · ")
-                append(String.format(Locale.US, "%.2fx RTF", item.rtf))
-            }
-        }
-        if (meta.isNotEmpty()) {
-            Text(
-                text = meta,
-                color = colors.mutedForeground,
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
-                letterSpacing = 0.5.sp,
-            )
         }
     }
 }

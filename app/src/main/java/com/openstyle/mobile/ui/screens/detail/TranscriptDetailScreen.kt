@@ -6,11 +6,15 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -18,9 +22,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +55,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Forward10
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.MoreVert
@@ -59,8 +66,10 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
@@ -88,6 +97,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,14 +107,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -137,7 +153,6 @@ import com.openstyle.mobile.ui.components.EditorialButtonStyle
 import com.openstyle.mobile.ui.components.EditorialCard
 import com.openstyle.mobile.ui.components.EditorialProgressBar
 import com.openstyle.mobile.ui.components.MonoEyebrow
-import com.openstyle.mobile.ui.components.NeutralBadge
 import com.openstyle.mobile.ui.components.PassiveBadge
 import com.openstyle.mobile.ui.components.formatDurationMs
 import com.openstyle.mobile.ui.components.rememberOpenstyleHaptics
@@ -146,6 +161,7 @@ import com.openstyle.mobile.ui.theme.OpenstyleTheme
 import com.openstyle.mobile.ui.theme.SpaceGroteskFamily
 import com.openstyle.mobile.ui.theme.UrbanistFamily
 import com.openstyle.mobile.util.ExportFormatter
+import com.openstyle.mobile.util.TranscriptShareExporter
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -171,6 +187,7 @@ fun TranscriptDetailScreen(
     initialFirstVisibleItemIndex: Int = 0,
     previewPlaybackState: PlaybackState? = null,
     onBack: () -> Unit,
+    onDeleted: (String) -> Unit = { onBack() },
 ) {
     val context = LocalContext.current
     val colors = OpenstyleTheme.colors
@@ -239,6 +256,7 @@ fun TranscriptDetailScreen(
     var showRetranscribeSheet by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var showTechnicalDetailsDialog by remember { mutableStateOf(false) }
 
     // In-transcript search state
     var showSearchBar by remember(initialSearchQuery) { mutableStateOf(initialSearchQuery.isNotBlank()) }
@@ -369,16 +387,12 @@ fun TranscriptDetailScreen(
                         EditorialButton(
                             text = "Compartilhar",
                             onClick = {
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, current.title)
-                                    putExtra(Intent.EXTRA_TEXT, current.fullText)
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Compartilhar transcrição"))
+                                haptics.tick()
+                                showExportSheet = true
                             },
                             style = EditorialButtonStyle.OUTLINE,
                             enabled = current.fullText.isNotBlank(),
-                            contentDescription = "Compartilhar transcrição",
+                            contentDescription = "Compartilhar ou exportar transcrição",
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 52.dp),
@@ -488,8 +502,8 @@ fun TranscriptDetailScreen(
                         color = colors.foreground,
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.5.sp,
-                        lineHeight = 14.sp,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
                         letterSpacing = 0.9.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -533,17 +547,6 @@ fun TranscriptDetailScreen(
                                 imageVector = Icons.Outlined.Search,
                                 contentDescription = "Buscar na transcrição",
                                 tint = if (showSearchBar) colors.accentPassiveInk else colors.foreground,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = { showExportSheet = true },
-                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Download,
-                                contentDescription = "Exportar ou copiar",
-                                tint = colors.foreground,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -594,6 +597,64 @@ fun TranscriptDetailScreen(
                                     showRenameDialog = true
                                 },
                             )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Detalhes técnicos",
+                                        fontFamily = UrbanistFamily,
+                                        color = colors.foreground,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Info,
+                                        contentDescription = null,
+                                        tint = colors.foreground,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                modifier = Modifier.semantics {
+                                    role = Role.Button
+                                    contentDescription = "Ver detalhes técnicos"
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    haptics.tick()
+                                    showTechnicalDetailsDialog = true
+                                },
+                            )
+                            if (hasWordTimestamps) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (wordSyncMode) "Seleção livre de texto" else "Modo tocar palavra",
+                                            fontFamily = UrbanistFamily,
+                                            color = colors.foreground,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (wordSyncMode) Icons.Outlined.SelectAll else Icons.Outlined.TouchApp,
+                                            contentDescription = null,
+                                            tint = colors.foreground,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    modifier = Modifier.semantics {
+                                        role = Role.Button
+                                        contentDescription = if (wordSyncMode) {
+                                            "Alternar para seleção livre de texto"
+                                        } else {
+                                            "Alternar para modo tocar palavra"
+                                        }
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptics.tick()
+                                        wordSyncMode = !wordSyncMode
+                                    },
+                                )
+                            }
                             if (audioExists && !isInProgress) {
                                 DropdownMenuItem(
                                     text = {
@@ -651,17 +712,11 @@ fun TranscriptDetailScreen(
                 }
             }
 
-            // 2. Sticky 10 ms Word-Sync Audio Player pinned above transcript scroll
+            // 2. Compact Sticky Audio Player pinned above transcript scroll
             HorizontalDivider(thickness = 1.dp, color = colors.border)
             if (showStickyPlayer) {
                 StickyAudioPlayerBar(
                     playback = playback,
-                    hasWordTimestamps = hasWordTimestamps,
-                    wordSyncMode = wordSyncMode,
-                    onToggleWordSync = {
-                        haptics.tick()
-                        wordSyncMode = !wordSyncMode
-                    },
                     onCycleSpeed = {
                         haptics.tick()
                         player.cycleSpeed()
@@ -749,7 +804,8 @@ fun TranscriptDetailScreen(
                                 text = if (searchMatches.isEmpty()) "0/0" else "${safeMatchCursor + 1}/${searchMatches.size}",
                                 fontFamily = JetBrainsMonoFamily,
                                 fontWeight = FontWeight.Medium,
-                                fontSize = 10.5.sp,
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
                                 color = if (searchMatches.isEmpty()) colors.mutedForeground else colors.accentPassiveInk,
                             )
                         }
@@ -818,51 +874,57 @@ fun TranscriptDetailScreen(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.Top,
                 ) {
                     item(key = "title_meta") {
                         val sourceLabel = when (current.source) {
-                            TranscriptionSource.LIVE -> "GRAVAÇÃO AO VIVO"
+                            TranscriptionSource.LIVE -> "AO VIVO"
                             TranscriptionSource.SHARE -> "WHATSAPP · SHARE"
                             else -> "ARQUIVO IMPORTADO"
                         }
                         val dateFmt = SimpleDateFormat("dd MMM yyyy · HH:mm", Locale("pt", "BR"))
                         MonoEyebrow("$sourceLabel · ${dateFmt.format(Date(current.createdAt))}")
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = current.title,
-                            fontFamily = SpaceGroteskFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 28.sp,
-                            lineHeight = 36.sp,
-                            letterSpacing = (-0.56).sp,
-                            color = colors.foreground,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = "${current.title}, tocar para renomear"
+                                }
+                                .clickable(role = Role.Button) {
+                                    haptics.tick()
+                                    renameDraft = current.title
+                                    showRenameDialog = true
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            if (current.modelLabel.isNotBlank()) {
-                                PassiveBadge(
-                                    text = ModelCatalog.friendlyDisplayLabel(current.modelLabel),
-                                    showDot = true,
-                                )
-                            }
-                            NeutralBadge(text = current.language.uppercase(Locale.US))
-                            NeutralBadge(text = if (current.cleanStyle) "CLEAN" else "VERBATIM")
-                            if (current.durationMs > 0L) {
-                                NeutralBadge(text = formatDurationMs(current.durationMs))
-                            }
-                            if (current.rtf != null && current.rtf > 0.0) {
-                                NeutralBadge(text = String.format(Locale.US, "%.2fx RTF", current.rtf))
-                            }
+                            Text(
+                                text = current.title,
+                                fontFamily = SpaceGroteskFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 28.sp,
+                                lineHeight = 36.sp,
+                                letterSpacing = (-0.56).sp,
+                                color = colors.foreground,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = null,
+                                tint = colors.mutedForeground.copy(alpha = 0.65f),
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                         val currentTags = remember(current.tagsJson) { TagCodec.decode(current.tagsJson) }
                         Spacer(modifier = Modifier.height(10.dp))
                         FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
@@ -881,8 +943,8 @@ fun TranscriptDetailScreen(
                                         text = "#$tag",
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.Medium,
-                                        fontSize = 11.sp,
-                                        lineHeight = 14.sp,
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 17.sp,
                                         color = colors.accentPassiveInk,
                                     )
                                     Box(
@@ -940,8 +1002,8 @@ fun TranscriptDetailScreen(
                                     text = "Tag",
                                     fontFamily = UrbanistFamily,
                                     fontWeight = FontWeight.Medium,
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 15.sp,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 17.sp,
                                     color = colors.mutedForeground,
                                 )
                             }
@@ -950,7 +1012,10 @@ fun TranscriptDetailScreen(
 
                     if (isInProgress) {
                         item(key = "progress_card") {
-                            EditorialCard(highlighted = true) {
+                            EditorialCard(
+                                highlighted = true,
+                                modifier = Modifier.padding(bottom = 12.dp),
+                            ) {
                                 val frac = if (current.totalChunks > 0) {
                                     current.completedChunks.toFloat() / current.totalChunks.toFloat()
                                 } else {
@@ -976,7 +1041,8 @@ fun TranscriptDetailScreen(
                                     Text(
                                         text = "${(frac * 100).toInt()}%",
                                         fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
                                         color = colors.accentPassiveInk,
                                     )
                                 }
@@ -995,7 +1061,7 @@ fun TranscriptDetailScreen(
 
                     if (hasErrorCard) {
                         item(key = "error_card") {
-                            EditorialCard {
+                            EditorialCard(modifier = Modifier.padding(bottom = 12.dp)) {
                                 MonoEyebrow(
                                     text = if (current.status == TranscriptionStatus.INTERRUPTED) "PROCESSO INTERROMPIDO" else "ERRO NA TRANSCRIÇÃO",
                                     color = colors.destructive,
@@ -1025,13 +1091,13 @@ fun TranscriptDetailScreen(
                             FlowRow(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 4.dp),
+                                    .padding(top = 4.dp, bottom = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 MonoEyebrow("TRANSCRIÇÃO · $countLabel")
-                                if (hasWordTimestamps) {
-                                    MonoEyebrow("TOQUE NA PALAVRA", color = colors.accentPassiveInk)
+                                if (!isInProgress) {
+                                    MonoEyebrow("SEGURE P/ EDITAR", color = colors.accentPassiveInk)
                                 }
                             }
                         }
@@ -1041,10 +1107,17 @@ fun TranscriptDetailScreen(
                             val segMatches = searchMatches.filter { it.segmentIndex == index }
                             val segActiveMatch = activeMatch?.takeIf { it.segmentIndex == index }
                             val isEditingThis = editingSegmentId == seg.id
-                            WordSyncedTranscriptRow(
+                            TimelineTranscriptRow(
                                 segment = seg,
+                                segmentIndex = index,
+                                lastIndex = decodedSegments.lastIndex,
+                                allSegments = segments,
+                                totalDurationMs = playback.durationMs.coerceAtLeast(current.durationMs),
                                 words = words,
                                 activePositionMs = segActiveTime,
+                                playbackPositionMs = playback.positionMs,
+                                playbackReady = playback.isReady,
+                                activeSegmentIndex = activeSegmentIndex,
                                 isSegmentActive = isActiveSegment,
                                 searchMatches = segMatches,
                                 activeSearchMatch = segActiveMatch,
@@ -1078,6 +1151,12 @@ fun TranscriptDetailScreen(
                                     autoFollowEnabled = true
                                     player.seekTo(ms)
                                 },
+                                onScrubTo = { ms, crossedBoundary ->
+                                    if (crossedBoundary) {
+                                        haptics.tick()
+                                    }
+                                    player.seekTo(ms)
+                                },
                             )
                         }
                     } else if (current.fullText.isNotBlank()) {
@@ -1089,8 +1168,8 @@ fun TranscriptDetailScreen(
                                     Text(
                                         text = current.fullText,
                                         fontFamily = UrbanistFamily,
-                                        fontSize = 15.5.sp,
-                                        lineHeight = 25.sp,
+                                        fontSize = 16.sp,
+                                        lineHeight = 25.5.sp,
                                         color = colors.foreground,
                                     )
                                 }
@@ -1179,6 +1258,8 @@ fun TranscriptDetailScreen(
                 .trim()
                 .take(40)
                 .ifBlank { "transcricao" }
+            var showMoreFormats by remember { mutableStateOf(false) }
+
             ModalBottomSheet(
                 onDismissRequest = { showExportSheet = false },
                 containerColor = colors.card,
@@ -1190,9 +1271,12 @@ fun TranscriptDetailScreen(
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    MonoEyebrow("EXPORTAR & COPIAR", color = colors.accentPassiveInk)
+                    MonoEyebrow(
+                        text = "COMPARTILHAR E EXPORTAR",
+                        color = colors.accentPassiveInk,
+                    )
                     Text(
-                        text = "Escolha o formato",
+                        text = "Como deseja compartilhar?",
                         fontFamily = SpaceGroteskFamily,
                         fontWeight = FontWeight.Medium,
                         fontSize = 22.sp,
@@ -1201,50 +1285,122 @@ fun TranscriptDetailScreen(
                     Spacer(modifier = Modifier.height(2.dp))
 
                     ExportOptionRow(
-                        icon = Icons.Outlined.Schedule,
-                        title = "Copiar com timestamps",
-                        subtitle = "Formato [00:14] Texto por trecho",
+                        icon = Icons.Outlined.Description,
+                        title = "Como arquivo (.md)",
+                        subtitle = "Documento formatado com título e marcações de tempo",
                         onClick = {
                             showExportSheet = false
                             haptics.confirm()
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(
-                                ClipData.newPlainText(
-                                    current.title,
-                                    ExportFormatter.formatWithTimestamps(current, segments),
-                                ),
-                            )
-                            scope.launch { snackbarHostState.showSnackbar("Copiado com timestamps.") }
+                            val ok = TranscriptShareExporter.shareTranscript(context, current, segments)
+                            if (!ok) {
+                                scope.launch { snackbarHostState.showSnackbar("Não foi possível preparar o arquivo.") }
+                            }
                         },
                     )
                     ExportOptionRow(
-                        icon = Icons.Outlined.Subtitles,
-                        title = "Exportar legendas (.SRT)",
-                        subtitle = "SubRip padrão com marcações de tempo",
-                        enabled = segments.isNotEmpty(),
+                        icon = Icons.Outlined.Share,
+                        title = "Como texto",
+                        subtitle = "Cola direto no WhatsApp, e-mail ou mensagens",
                         onClick = {
                             showExportSheet = false
-                            exportSrtLauncher.launch("$safeFileBase.srt")
+                            haptics.confirm()
+                            TranscriptShareExporter.sharePlainText(context, current)
                         },
                     )
                     ExportOptionRow(
-                        icon = Icons.Outlined.Description,
-                        title = "Exportar Markdown (.MD)",
-                        subtitle = "Cabeçalho com modelo, idioma e timestamps",
+                        icon = Icons.Outlined.Download,
+                        title = "Salvar no celular (.md)",
+                        subtitle = "Documento Markdown com título, idioma e marcações de tempo",
                         onClick = {
                             showExportSheet = false
                             exportMdLauncher.launch("$safeFileBase.md")
                         },
                     )
-                    ExportOptionRow(
-                        icon = Icons.Outlined.Download,
-                        title = "Exportar texto puro (.TXT)",
-                        subtitle = "Somente os parágrafos transcritos",
-                        onClick = {
-                            showExportSheet = false
-                            exportTxtLauncher.launch("$safeFileBase.txt")
-                        },
-                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription = if (showMoreFormats) "Ocultar mais formatos" else "Mostrar mais formatos"
+                            }
+                            .clickable(role = Role.Button) { showMoreFormats = !showMoreFormats }
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MonoEyebrow(
+                            text = "MAIS FORMATOS",
+                            color = colors.mutedForeground,
+                        )
+                        Icon(
+                            imageVector = if (showMoreFormats) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = colors.mutedForeground,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+
+                    if (showMoreFormats) {
+                        ExportOptionRow(
+                            icon = Icons.Outlined.Download,
+                            title = "Salvar texto puro (.txt)",
+                            subtitle = "Somente os parágrafos transcritos",
+                            onClick = {
+                                showExportSheet = false
+                                exportTxtLauncher.launch("$safeFileBase.txt")
+                            },
+                        )
+                        ExportOptionRow(
+                            icon = Icons.Outlined.Share,
+                            title = "Compartilhar arquivo (.txt)",
+                            subtitle = "Enviar arquivo de texto simples",
+                            onClick = {
+                                showExportSheet = false
+                                haptics.confirm()
+                                TranscriptShareExporter.shareTxt(context, current, segments)
+                            },
+                        )
+                        ExportOptionRow(
+                            icon = Icons.Outlined.Subtitles,
+                            title = "Salvar legendas (.srt)",
+                            subtitle = "SubRip padrão com marcações de tempo",
+                            enabled = segments.isNotEmpty(),
+                            onClick = {
+                                showExportSheet = false
+                                exportSrtLauncher.launch("$safeFileBase.srt")
+                            },
+                        )
+                        ExportOptionRow(
+                            icon = Icons.Outlined.Subtitles,
+                            title = "Compartilhar legendas (.srt)",
+                            subtitle = "Enviar arquivo de legendas SubRip",
+                            enabled = segments.isNotEmpty(),
+                            onClick = {
+                                showExportSheet = false
+                                haptics.confirm()
+                                TranscriptShareExporter.shareSrt(context, current, segments)
+                            },
+                        )
+                        ExportOptionRow(
+                            icon = Icons.Outlined.Schedule,
+                            title = "Copiar com timestamps",
+                            subtitle = "Formato [00:14] Texto por trecho",
+                            onClick = {
+                                showExportSheet = false
+                                haptics.confirm()
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(
+                                    ClipData.newPlainText(
+                                        current.title,
+                                        ExportFormatter.formatWithTimestamps(current, segments),
+                                    ),
+                                )
+                                scope.launch { snackbarHostState.showSnackbar("Copiado com timestamps.") }
+                            },
+                        )
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
                 }
             }
@@ -1364,7 +1520,8 @@ fun TranscriptDetailScreen(
                                             text = "#$suggestion",
                                             fontFamily = JetBrainsMonoFamily,
                                             fontWeight = FontWeight.Medium,
-                                            fontSize = 11.sp,
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp,
                                             color = colors.foreground,
                                         )
                                     }
@@ -1438,7 +1595,7 @@ fun TranscriptDetailScreen(
                         player.release()
                         scope.launch {
                             container.repository.delete(transcriptionId)
-                            onBack()
+                            onDeleted(transcriptionId)
                         }
                     },
                 ) {
@@ -1513,7 +1670,7 @@ fun TranscriptDetailScreen(
                             }
                             val rowSubtitle = if (spec.isDefaultVariant) spec.subtitle else spec.variantTitle
                             Text(rowTitle, fontFamily = UrbanistFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.foreground)
-                            Text(rowSubtitle, fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = colors.mutedForeground)
+                            Text(rowSubtitle, fontFamily = JetBrainsMonoFamily, fontSize = 11.5.sp, lineHeight = 15.sp, color = colors.mutedForeground)
                         }
                         if (selected) PassiveBadge("ATIVO")
                     }
@@ -1589,6 +1746,90 @@ fun TranscriptDetailScreen(
             }
         }
     }
+
+    if (showTechnicalDetailsDialog) {
+        val current = entity
+        if (current != null) {
+            val modelDisplay = ModelCatalog.friendlyDisplayLabel(current.modelLabel)
+                .ifBlank { current.modelLabel.ifBlank { "—" } }
+            val languageDisplay = ModelCatalog.supportedLanguages
+                .firstOrNull { it.code.equals(current.language, ignoreCase = true) }
+                ?.let { "${it.label} (${current.language.uppercase(Locale.US)})" }
+                ?: current.language.uppercase(Locale.US)
+            val styleDisplay = if (current.cleanStyle) "Clean (pontuado)" else "Verbatim (literal)"
+            val durationDisplay = if (current.durationMs > 0L) formatDurationMs(current.durationMs) else "—"
+            val rtfDisplay = if (current.rtf != null && current.rtf > 0.0) {
+                String.format(Locale.US, "%.2fx RTF", current.rtf)
+            } else {
+                "—"
+            }
+
+            AlertDialog(
+                onDismissRequest = { showTechnicalDetailsDialog = false },
+                containerColor = colors.card,
+                title = {
+                    Text(
+                        text = "Detalhes técnicos",
+                        fontFamily = SpaceGroteskFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp,
+                        color = colors.foreground,
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TechnicalDetailRow(label = "MODELO", value = modelDisplay)
+                        TechnicalDetailRow(label = "IDIOMA", value = languageDisplay)
+                        TechnicalDetailRow(label = "ESTILO", value = styleDisplay)
+                        TechnicalDetailRow(label = "DURAÇÃO", value = durationDisplay)
+                        TechnicalDetailRow(label = "VELOCIDADE", value = rtfDisplay)
+                        TechnicalDetailRow(label = "TRECHOS", value = "${segments.size}")
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showTechnicalDetailsDialog = false }) {
+                        Text(
+                            text = "Fechar",
+                            color = colors.accentPassiveInk,
+                            fontFamily = UrbanistFamily,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TechnicalDetailRow(
+    label: String,
+    value: String,
+) {
+    val colors = OpenstyleTheme.colors
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = label,
+            fontFamily = JetBrainsMonoFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.5.sp,
+            lineHeight = 15.sp,
+            letterSpacing = 0.8.sp,
+            color = colors.mutedForeground,
+        )
+        Text(
+            text = value,
+            fontFamily = UrbanistFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 14.5.sp,
+            lineHeight = 20.sp,
+            color = colors.foreground,
+        )
+    }
 }
 
 @Composable
@@ -1635,13 +1876,10 @@ private fun ExportOptionRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StickyAudioPlayerBar(
     playback: PlaybackState,
-    hasWordTimestamps: Boolean,
-    wordSyncMode: Boolean,
-    onToggleWordSync: () -> Unit,
     onCycleSpeed: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipBackward: () -> Unit,
@@ -1653,93 +1891,27 @@ private fun StickyAudioPlayerBar(
     var scrubPositionMs by remember { mutableLongStateOf(playback.positionMs) }
     val displayedMs = if (isScrubbing) scrubPositionMs else playback.positionMs
     val maxDuration = playback.durationMs.coerceAtLeast(1L)
+    val speedLabel = AudioPlayerController.formatSpeed(playback.speed)
 
-    Column(
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = colors.accentPassiveInk,
+        activeTrackColor = colors.accentPassiveInk,
+        inactiveTrackColor = colors.secondary,
+    )
+
+    Layout(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.card)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-    ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            MonoEyebrow("PLAYER SINCRONIZADO · 10 MS")
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (hasWordTimestamps) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(if (wordSyncMode) colors.accentPassiveBg else colors.secondary)
-                            .border(
-                                1.dp,
-                                if (wordSyncMode) colors.accentPassiveBorder else Color.Transparent,
-                                RoundedCornerShape(5.dp),
-                            )
-                            .semantics(mergeDescendants = true) {
-                                role = Role.Button
-                                contentDescription = if (wordSyncMode) {
-                                    "Modo tocar palavra ativo, alternar para seleção livre"
-                                } else {
-                                    "Modo seleção livre ativo, alternar para tocar palavra"
-                                }
-                            }
-                            .clickable(role = Role.Button, onClick = onToggleWordSync)
-                            .padding(horizontal = 7.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = if (wordSyncMode) "TOCAR PALAVRA" else "SELEÇÃO LIVRE",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 9.5.sp,
-                            lineHeight = 13.sp,
-                            color = if (wordSyncMode) colors.accentPassiveInk else colors.mutedForeground,
-                            letterSpacing = 0.6.sp,
-                        )
-                    }
-                }
-                val speedLabel = AudioPlayerController.formatSpeed(playback.speed)
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(colors.secondary)
-                        .semantics(mergeDescendants = true) {
-                            role = Role.Button
-                            contentDescription = "Velocidade de reprodução $speedLabel, tocar para alterar"
-                        }
-                        .clickable(role = Role.Button, onClick = onCycleSpeed)
-                        .padding(horizontal = 7.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = speedLabel,
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp,
-                        color = colors.foreground,
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        content = {
             IconButton(
                 onClick = onSkipBackward,
-                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(colors.secondary),
                     contentAlignment = Alignment.Center,
@@ -1755,11 +1927,11 @@ private fun StickyAudioPlayerBar(
 
             IconButton(
                 onClick = onTogglePlayPause,
-                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
                         .background(colors.primary),
                     contentAlignment = Alignment.Center,
@@ -1775,11 +1947,11 @@ private fun StickyAudioPlayerBar(
 
             IconButton(
                 onClick = onSkipForward,
-                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(colors.secondary),
                     contentAlignment = Alignment.Center,
@@ -1793,66 +1965,156 @@ private fun StickyAudioPlayerBar(
                 }
             }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Slider(
-                    value = displayedMs.toFloat().coerceIn(0f, maxDuration.toFloat()),
-                    onValueChange = { value ->
-                        isScrubbing = true
-                        scrubPositionMs = value.toLong()
+            Slider(
+                value = displayedMs.toFloat().coerceIn(0f, maxDuration.toFloat()),
+                onValueChange = { value ->
+                    isScrubbing = true
+                    scrubPositionMs = value.toLong()
+                },
+                onValueChangeFinished = {
+                    onSeekTo(scrubPositionMs)
+                    isScrubbing = false
+                },
+                valueRange = 0f..maxDuration.toFloat(),
+                colors = sliderColors,
+                thumb = {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(colors.accentPassiveInk),
+                    )
+                },
+                track = { sliderState ->
+                    SliderDefaults.Track(
+                        sliderState = sliderState,
+                        colors = sliderColors,
+                        drawStopIndicator = null,
+                        thumbTrackGapSize = 2.dp,
+                        modifier = Modifier.height(4.dp),
+                    )
+                },
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .heightIn(min = 24.dp)
+                    .semantics {
+                        contentDescription = "Posição do áudio, ${formatDurationMs(displayedMs)} de ${formatDurationMs(playback.durationMs)}"
                     },
-                    onValueChangeFinished = {
-                        onSeekTo(scrubPositionMs)
-                        isScrubbing = false
-                    },
-                    valueRange = 0f..maxDuration.toFloat(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = colors.accentPassiveInk,
-                        activeTrackColor = colors.accentPassiveInk,
-                        inactiveTrackColor = colors.secondary,
-                    ),
+            )
+
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = "Velocidade de reprodução $speedLabel, tocar para alterar"
+                    }
+                    .clickable(role = Role.Button, onClick = onCycleSpeed)
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
                     modifier = Modifier
-                        .heightIn(min = 36.dp)
-                        .semantics {
-                            contentDescription = "Posição do áudio, ${formatDurationMs(displayedMs)} de ${formatDurationMs(playback.durationMs)}"
-                        },
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(colors.secondary)
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
                 ) {
                     Text(
-                        text = formatDurationMs(displayedMs),
+                        text = speedLabel,
                         fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp,
-                        color = colors.accentPassiveInk,
-                    )
-                    Text(
-                        text = formatDurationMs(playback.durationMs),
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp,
-                        color = colors.mutedForeground,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        color = colors.foreground,
                     )
                 }
             }
+
+            Row(
+                modifier = Modifier.padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatDurationMs(displayedMs),
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = colors.accentPassiveInk,
+                )
+                Text(
+                    text = formatDurationMs(playback.durationMs),
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = colors.mutedForeground,
+                )
+            }
+        },
+    ) { measurables, constraints ->
+        val gapPx = 2.dp.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val skipBack = measurables[0].measure(loose)
+        val playPause = measurables[1].measure(loose)
+        val skipFwd = measurables[2].measure(loose)
+        val speed = measurables[4].measure(loose)
+
+        val fixedWidth = skipBack.width + playPause.width + skipFwd.width + speed.width + gapPx * 4
+        val sliderWidth = (constraints.maxWidth - fixedWidth).coerceAtLeast(0)
+        val slider = measurables[3].measure(
+            loose.copy(minWidth = sliderWidth, maxWidth = sliderWidth),
+        )
+        val timestamps = measurables[5].measure(
+            loose.copy(minWidth = sliderWidth, maxWidth = sliderWidth),
+        )
+
+        val controlsHeight = maxOf(
+            skipBack.height,
+            playPause.height,
+            skipFwd.height,
+            slider.height,
+            speed.height,
+        )
+        val timestampsTop = controlsHeight / 2 + 11.dp.roundToPx()
+        val totalHeight = maxOf(controlsHeight, timestampsTop + timestamps.height)
+
+        layout(constraints.maxWidth, totalHeight) {
+            var x = 0
+            skipBack.placeRelative(x, (controlsHeight - skipBack.height) / 2)
+            x += skipBack.width + gapPx
+            playPause.placeRelative(x, (controlsHeight - playPause.height) / 2)
+            x += playPause.width + gapPx
+            skipFwd.placeRelative(x, (controlsHeight - skipFwd.height) / 2)
+            x += skipFwd.width + gapPx
+            val sliderX = x
+            slider.placeRelative(sliderX, (controlsHeight - slider.height) / 2)
+            x += slider.width + gapPx
+            speed.placeRelative(x, (controlsHeight - speed.height) / 2)
+            timestamps.placeRelative(sliderX, timestampsTop)
         }
     }
 }
 
 /**
- * Clean Openstyle Mac v3.3 transcript card:
- * header row with mono timestamp, optional "Editado" provenance badge, and inline edit action,
- * followed by either an inline editor or a tappable word-synced Urbanist paragraph supporting
- * 10 ms active word highlight and in-transcript search match highlights.
+ * Option A — Timeline Editorial row:
+ * continuous vertical rail with live progress fill and interactive scrub gesture on the left,
+ * paired with unboxed editorial prose on the right that animates a subtle focus wash when active
+ * and supports 10 ms word-sync tap-to-seek and long-press inline editing.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WordSyncedTranscriptRow(
+private fun TimelineTranscriptRow(
     segment: TranscriptSegmentEntity,
+    segmentIndex: Int,
+    lastIndex: Int,
+    allSegments: List<TranscriptSegmentEntity>,
+    totalDurationMs: Long,
     words: List<WordTimestamp>,
     activePositionMs: Long?,
+    playbackPositionMs: Long,
+    playbackReady: Boolean,
+    activeSegmentIndex: Int,
     isSegmentActive: Boolean,
     searchMatches: List<TranscriptSearchMatch>,
     activeSearchMatch: TranscriptSearchMatch?,
@@ -1864,8 +2126,10 @@ private fun WordSyncedTranscriptRow(
     onSaveEdit: () -> Unit,
     onCancelEdit: () -> Unit,
     onSeekToWord: (Long) -> Unit,
+    onScrubTo: (Long, Boolean) -> Unit,
 ) {
     val colors = OpenstyleTheme.colors
+    val density = LocalDensity.current
     val useWordTokens = !segment.isEdited && words.isNotEmpty()
     val activeWordIdx = remember(words, activePositionMs, useWordTokens) {
         if (useWordTokens && activePositionMs != null) {
@@ -1873,6 +2137,19 @@ private fun WordSyncedTranscriptRow(
         } else {
             -1
         }
+    }
+
+    val isFocused = isSegmentActive || activeSearchMatch != null
+    val hasStartedPlayback = playbackReady && (playbackPositionMs > 0L || activeSegmentIndex >= 0)
+    val isPastSegment = hasStartedPlayback && (
+        (activeSegmentIndex >= 0 && segmentIndex < activeSegmentIndex) ||
+            (activeSegmentIndex < 0 && playbackPositionMs > segment.endMs)
+        )
+    val segmentProgress = if (isSegmentActive && playbackReady) {
+        ((playbackPositionMs - segment.startMs).toFloat() / (segment.endMs - segment.startMs).coerceAtLeast(1L))
+            .coerceIn(0f, 1f)
+    } else {
+        0f
     }
 
     val annotated = remember(segment.text, segment.isEdited, words, activeWordIdx, searchMatches, activeSearchMatch, colors) {
@@ -1888,9 +2165,9 @@ private fun WordSyncedTranscriptRow(
                     if (idx == activeWordIdx) {
                         withStyle(
                             SpanStyle(
-                                background = colors.accentPassiveBg,
+                                background = colors.accentPassiveBorder,
                                 color = colors.accentPassiveInk,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                             ),
                         ) {
                             append(w.text)
@@ -1932,44 +2209,210 @@ private fun WordSyncedTranscriptRow(
     }
 
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val highlighted = isSegmentActive || activeSearchMatch != null || isEditing
-    val rowBorder = if (highlighted) colors.accentPassiveBorder else colors.border
+    var railHeightPx by remember { mutableFloatStateOf(0f) }
 
-    Column(
+    val focusWashColor by animateColorAsState(
+        targetValue = if (isFocused && !isEditing) colors.accentPassiveBg else Color.Transparent,
+        animationSpec = tween(durationMillis = 220),
+        label = "timelineFocusWash",
+    )
+
+    val timestampText = formatDurationMs(segment.startMs)
+    val timestampHighlighted = isSegmentActive || activeSearchMatch != null || isEditing
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(colors.card)
-            .border(1.dp, rowBorder, RoundedCornerShape(10.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .height(IntrinsicSize.Min),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        // Left timeline column (Option A1): rail + dots only (28dp) with tap & vertical drag scrubbing
+        Box(
+            modifier = Modifier
+                .width(28.dp)
+                .fillMaxHeight()
+                .onSizeChanged { railHeightPx = it.height.toFloat() }
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = "Ir para $timestampText"
+                }
+                .clickable(role = Role.Button) { onSeekToWord(segment.startMs) }
+                .pointerInput(segment.id, allSegments, totalDurationMs) {
+                    var dragCurrentMs = segment.startMs
+                    var lastCrossedIndex = segmentIndex
+                    val minMs = allSegments.firstOrNull()?.startMs ?: 0L
+                    val maxMs = maxOf(allSegments.lastOrNull()?.endMs ?: segment.endMs, totalDurationMs, segment.endMs)
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            val h = railHeightPx.coerceAtLeast(1f)
+                            val frac = (offset.y / h).coerceIn(0f, 1f)
+                            val segDur = (segment.endMs - segment.startMs).coerceAtLeast(1L)
+                            dragCurrentMs = (segment.startMs + (segDur * frac).toLong()).coerceIn(minMs, maxMs)
+                            lastCrossedIndex = segmentIndex
+                            onScrubTo(dragCurrentMs, true)
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            val h = railHeightPx.coerceAtLeast(48f)
+                            val segDur = (segment.endMs - segment.startMs).coerceAtLeast(1_000L)
+                            val msPerPx = segDur.toFloat() / h
+                            dragCurrentMs = (dragCurrentMs + (dragAmount * msPerPx).toLong()).coerceIn(minMs, maxMs)
+                            val currentIdx = allSegments.indexOfFirst { dragCurrentMs >= it.startMs && dragCurrentMs <= it.endMs }
+                                .takeIf { it >= 0 }
+                                ?: allSegments.indexOfLast { dragCurrentMs >= it.startMs }.coerceAtLeast(0)
+                            val crossed = currentIdx != lastCrossedIndex
+                            if (crossed) {
+                                lastCrossedIndex = currentIdx
+                            }
+                            onScrubTo(dragCurrentMs, crossed)
+                        },
+                    )
+                },
         ) {
-            FlowRow(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Canvas(
+                modifier = Modifier.fillMaxSize(),
             ) {
-                val timestampText = formatDurationMs(segment.startMs)
+                val centerX = size.width / 2f
+                val dotCenterY = with(density) { 22.dp.toPx() }.coerceIn(0f, size.height)
+                val railStrokePx = with(density) { 3.dp.toPx() }
+
+                // Upper rail segment (omitted for index == 0)
+                if (segmentIndex > 0) {
+                    val upperColor = if (isPastSegment || isSegmentActive) {
+                        colors.accentPassiveInk
+                    } else {
+                        colors.border
+                    }
+                    drawLine(
+                        color = upperColor,
+                        start = Offset(centerX, 0f),
+                        end = Offset(centerX, dotCenterY),
+                        strokeWidth = railStrokePx,
+                        cap = StrokeCap.Butt,
+                    )
+                }
+
+                // Lower rail segment (omitted for index == lastIndex)
+                if (segmentIndex < lastIndex) {
+                    when {
+                        isPastSegment -> {
+                            drawLine(
+                                color = colors.accentPassiveInk,
+                                start = Offset(centerX, dotCenterY),
+                                end = Offset(centerX, size.height),
+                                strokeWidth = railStrokePx,
+                                cap = StrokeCap.Butt,
+                            )
+                        }
+                        isSegmentActive -> {
+                            val splitY = dotCenterY + (size.height - dotCenterY) * segmentProgress
+                            if (splitY > dotCenterY) {
+                                drawLine(
+                                    color = colors.accentPassiveInk,
+                                    start = Offset(centerX, dotCenterY),
+                                    end = Offset(centerX, splitY),
+                                    strokeWidth = railStrokePx,
+                                    cap = StrokeCap.Butt,
+                                )
+                            }
+                            if (splitY < size.height) {
+                                drawLine(
+                                    color = colors.border,
+                                    start = Offset(centerX, splitY),
+                                    end = Offset(centerX, size.height),
+                                    strokeWidth = railStrokePx,
+                                    cap = StrokeCap.Butt,
+                                )
+                            }
+                        }
+                        else -> {
+                            drawLine(
+                                color = colors.border,
+                                start = Offset(centerX, dotCenterY),
+                                end = Offset(centerX, size.height),
+                                strokeWidth = railStrokePx,
+                                cap = StrokeCap.Butt,
+                            )
+                        }
+                    }
+                }
+
+                // Timeline node dot drawn on top of rail
+                when {
+                    isSegmentActive -> {
+                        val haloRadius = with(density) { 11.dp.toPx() } // 22.dp soft halo
+                        val activeDotRadius = with(density) { 7.dp.toPx() } // 14.dp active dot
+                        drawCircle(
+                            color = colors.accentPassiveBg,
+                            radius = haloRadius,
+                            center = Offset(centerX, dotCenterY),
+                        )
+                        drawCircle(
+                            color = colors.accentPassiveInk,
+                            radius = activeDotRadius,
+                            center = Offset(centerX, dotCenterY),
+                        )
+                    }
+                    isPastSegment -> {
+                        drawCircle(
+                            color = colors.accentPassiveInk,
+                            radius = with(density) { 5.dp.toPx() }, // 10.dp dot
+                            center = Offset(centerX, dotCenterY),
+                        )
+                    }
+                    else -> {
+                        val dotRadius = with(density) { 5.dp.toPx() } // 10.dp dot
+                        drawCircle(
+                            color = colors.background,
+                            radius = dotRadius,
+                            center = Offset(centerX, dotCenterY),
+                        )
+                        drawCircle(
+                            color = colors.border,
+                            radius = dotRadius,
+                            center = Offset(centerX, dotCenterY),
+                            style = Stroke(width = with(density) { 2.dp.toPx() }),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Right text column: timestamp + optional Editado pill above unboxed prose, focus wash when active
+        val contentShape = RoundedCornerShape(14.dp)
+        val containerModifier = if (isEditing) {
+            Modifier
+                .weight(1f)
+                .padding(start = 6.dp, top = 4.dp, bottom = 10.dp)
+                .clip(contentShape)
+                .background(colors.card)
+                .border(1.dp, colors.accentPassiveBorder, contentShape)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        } else {
+            Modifier
+                .weight(1f)
+                .padding(start = 6.dp, top = 4.dp, bottom = 10.dp)
+                .clip(contentShape)
+                .background(focusWashColor)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        }
+
+        Column(
+            modifier = containerModifier,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     text = timestampText,
                     fontFamily = JetBrainsMonoFamily,
-                    fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    color = if (highlighted) colors.accentPassiveInk else colors.mutedForeground,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = "Ir para $timestampText"
-                        }
-                        .clickable(role = Role.Button) { onSeekToWord(segment.startMs) }
-                        .padding(vertical = 4.dp),
+                    fontWeight = if (timestampHighlighted) FontWeight.SemiBold else FontWeight.Normal,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    color = if (timestampHighlighted) colors.accentPassiveInk else colors.mutedForeground,
                 )
                 if (segment.isEdited) {
                     Box(
@@ -1983,96 +2426,95 @@ private fun WordSyncedTranscriptRow(
                             text = "Editado",
                             fontFamily = JetBrainsMonoFamily,
                             fontWeight = FontWeight.Medium,
-                            fontSize = 9.5.sp,
-                            lineHeight = 13.sp,
+                            fontSize = 11.5.sp,
+                            lineHeight = 15.sp,
                             color = colors.accentPassiveInk,
                         )
                     }
                 }
             }
 
-            if (!isEditing) {
-                IconButton(
-                    onClick = onStartEdit,
-                    enabled = canEdit,
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = "Editar trecho",
-                        tint = if (canEdit) colors.mutedForeground else colors.mutedForeground.copy(alpha = 0.35f),
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-
-        if (isEditing) {
-            OutlinedTextField(
-                value = editDraft,
-                onValueChange = onEditDraftChange,
-                textStyle = TextStyle(
-                    fontFamily = UrbanistFamily,
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
-                    color = colors.foreground,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics {
-                        contentDescription = "Editar texto do trecho"
-                    },
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                TextButton(
-                    onClick = onCancelEdit,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .semantics {
-                            contentDescription = "Cancelar edição"
-                        },
-                ) {
-                    Text(
-                        text = "Cancelar",
+            if (isEditing) {
+                OutlinedTextField(
+                    value = editDraft,
+                    onValueChange = onEditDraftChange,
+                    textStyle = TextStyle(
                         fontFamily = UrbanistFamily,
-                        color = colors.mutedForeground,
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
+                        color = colors.foreground,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription = "Editar texto do trecho"
+                        },
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TextButton(
+                        onClick = onCancelEdit,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = "Cancelar edição"
+                            },
+                    ) {
+                        Text(
+                            text = "Cancelar",
+                            fontFamily = UrbanistFamily,
+                            color = colors.mutedForeground,
+                        )
+                    }
+                    EditorialButton(
+                        text = "Salvar",
+                        onClick = onSaveEdit,
+                        style = EditorialButtonStyle.PRIMARY,
+                        enabled = editDraft.isNotBlank(),
+                        contentDescription = "Salvar edição",
                     )
                 }
-                EditorialButton(
-                    text = "Salvar",
-                    onClick = onSaveEdit,
-                    style = EditorialButtonStyle.PRIMARY,
-                    enabled = editDraft.isNotBlank(),
-                    contentDescription = "Salvar edição",
-                )
-            }
-        } else {
-            Text(
-                text = annotated,
-                fontFamily = UrbanistFamily,
-                fontSize = 15.5.sp,
-                lineHeight = 24.sp,
-                onTextLayout = { layoutResult = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(words, segment.isEdited) {
-                        detectTapGestures { offset ->
-                            val layout = layoutResult ?: return@detectTapGestures
-                            val charOffset = layout.getOffsetForPosition(offset)
-                            val ann = annotated.getStringAnnotations("WORD_IDX", charOffset, charOffset).firstOrNull()
-                            val idx = ann?.item?.toIntOrNull()
-                            if (useWordTokens && idx != null && idx in words.indices) {
-                                onSeekToWord(words[idx].t0Ms)
-                            } else {
-                                onSeekToWord(segment.startMs)
+            } else {
+                Text(
+                    text = annotated,
+                    fontFamily = UrbanistFamily,
+                    fontWeight = if (isSegmentActive) FontWeight.Medium else FontWeight.Normal,
+                    fontSize = if (isSegmentActive) 17.sp else 16.sp,
+                    lineHeight = if (isSegmentActive) 26.5.sp else 25.5.sp,
+                    onTextLayout = { layoutResult = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            if (canEdit) {
+                                onLongClick(label = "Editar trecho") {
+                                    onStartEdit()
+                                    true
+                                }
                             }
                         }
-                    },
-            )
+                        .pointerInput(words, segment.isEdited, canEdit) {
+                            detectTapGestures(
+                                onLongPress = {
+                                    if (canEdit) onStartEdit()
+                                },
+                                onTap = { offset ->
+                                    val layout = layoutResult ?: return@detectTapGestures
+                                    val charOffset = layout.getOffsetForPosition(offset)
+                                    val ann = annotated.getStringAnnotations("WORD_IDX", charOffset, charOffset).firstOrNull()
+                                    val idx = ann?.item?.toIntOrNull()
+                                    if (useWordTokens && idx != null && idx in words.indices) {
+                                        onSeekToWord(words[idx].t0Ms)
+                                    } else {
+                                        onSeekToWord(segment.startMs)
+                                    }
+                                },
+                            )
+                        },
+                )
+            }
         }
     }
 }

@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -84,6 +85,7 @@ class MainActivity : ComponentActivity() {
             OpenstyleTheme(themeMode = settings.themeMode) {
                 val navController = rememberNavController()
                 val routeTarget by pendingNavigationRoute
+                var pendingUndoDeleteIds by remember { mutableStateOf<List<String>>(emptyList()) }
                 val startDestination = remember {
                     if (settings.onboardingCompleted) "library" else "onboarding?replay=false"
                 }
@@ -207,6 +209,8 @@ class MainActivity : ComponentActivity() {
                     composable("library") {
                         LibraryScreen(
                             container = container,
+                            pendingUndoDeleteIds = pendingUndoDeleteIds,
+                            onConsumePendingUndo = { pendingUndoDeleteIds = emptyList() },
                             onStartRecord = triggerRecordFlow,
                             onImportAudio = {
                                 openDocLauncher.launch(arrayOf("audio/*", "application/ogg", "application/opus"))
@@ -266,6 +270,12 @@ class MainActivity : ComponentActivity() {
                             initialSeekMs = pendingSeekMs.longValue,
                             initialSearchQuery = initialQuery,
                             onBack = {
+                                if (!navController.popBackStack()) {
+                                    navController.navigate("library")
+                                }
+                            },
+                            onDeleted = { deletedId ->
+                                pendingUndoDeleteIds = listOf(deletedId)
                                 if (!navController.popBackStack()) {
                                     navController.navigate("library")
                                 }

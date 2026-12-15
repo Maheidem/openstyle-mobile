@@ -367,7 +367,8 @@ fun ModelsSettingsScreen(
                             Text(
                                 text = "${String.format(Locale.US, "%.1f GB", ramGb)} RAM · ${settings.threads}T · ${ModelCatalog.formatBytes(usedBytes)} em modelos",
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
                                 color = colors.mutedForeground,
                             )
                         }
@@ -447,7 +448,8 @@ fun ModelsSettingsScreen(
                                     Text(
                                         text = "${ModelCatalog.findById(engineState.loadedModelId ?: "")?.technicalLabel ?: "ASR"} · ${engineState.loadedThreads}T",
                                         fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
                                         color = colors.foreground,
                                     )
                                 }
@@ -573,7 +575,8 @@ private fun ModelFamilyCard(
         Text(
             text = family.subtitle,
             fontFamily = JetBrainsMonoFamily,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
             color = colors.mutedForeground,
         )
         Spacer(modifier = Modifier.height(6.dp))
@@ -603,7 +606,8 @@ private fun ModelFamilyCard(
                 Text(
                     text = "${effectiveSpec.minRamGb} GB+",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     color = colors.foreground,
                 )
             }
@@ -639,7 +643,8 @@ private fun ModelFamilyCard(
                     Text(
                         text = "${ModelCatalog.formatBytes(effectiveState.downloadedBytes)} / ${ModelCatalog.formatBytes(effectiveState.totalBytes)}$speedStr",
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 10.sp,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
                         color = colors.accentPassiveInk,
                     )
                     Text(
@@ -738,7 +743,8 @@ private fun ModelFamilyCard(
                     Text(
                         text = if (effectiveSpec.isDefaultVariant) "Padrão" else effectiveSpec.quantizationCode,
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
                         color = colors.mutedForeground,
                     )
                     Icon(
@@ -826,7 +832,8 @@ private fun QuantizationVariantRow(
                     Text(
                         text = ModelCatalog.formatBytes(spec.expectedSizeBytes),
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 10.sp,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
                         color = colors.mutedForeground,
                     )
                 }
@@ -930,7 +937,8 @@ private fun QuantizationVariantRow(
             Text(
                 text = "${ModelCatalog.formatBytes(state.downloadedBytes)} / ${ModelCatalog.formatBytes(state.totalBytes)}",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
                 color = colors.accentPassiveInk,
             )
         }

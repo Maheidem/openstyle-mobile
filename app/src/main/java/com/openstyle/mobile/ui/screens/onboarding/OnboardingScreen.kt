@@ -638,7 +638,8 @@ fun OnboardingScreen(
                                 Text(
                                     text = meta,
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 15.sp,
                                     color = colors.mutedForeground,
                                 )
                             }
@@ -1321,7 +1322,8 @@ private fun OnboardingDownloadFooter(
                         Text(
                             text = "${ModelCatalog.formatBytes(state.bytesPerSec)}/s",
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 10.5.sp,
+                            fontSize = 11.5.sp,
+                            lineHeight = 15.sp,
                             color = colors.accentPassiveInk,
                         )
                     }

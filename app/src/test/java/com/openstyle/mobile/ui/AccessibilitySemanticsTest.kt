@@ -1,12 +1,19 @@
 package com.openstyle.mobile.ui
 
+import androidx.compose.ui.graphics.Color
 import com.openstyle.mobile.ui.accessibility.AccessibilityLabels
+import com.openstyle.mobile.ui.theme.MacDarkColors
+import com.openstyle.mobile.ui.theme.MacLightColors
+import com.openstyle.mobile.ui.theme.OpenstyleColors
 import com.openstyle.mobile.ui.theme.OpenstyleTypography
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 
 class AccessibilitySemanticsTest {
 
@@ -141,12 +148,78 @@ class AccessibilitySemanticsTest {
         styles.forEach { (name, style) ->
             assertTrue("$name fontSize must be in sp", style.fontSize.isSp)
             assertTrue("$name lineHeight must be in sp", style.lineHeight.isSp)
+            assertTrue(
+                "$name fontSize (${style.fontSize.value}sp) should be >= 11.5sp for legibility",
+                style.fontSize.value >= 11.5f,
+            )
             val ratio = style.lineHeight.value / style.fontSize.value
             assertTrue(
                 "$name lineHeight/fontSize ratio ($ratio) should be >= 1.25 to avoid overlap at 2.0x scale",
                 ratio >= 1.25f,
             )
         }
+    }
+
+    @Test
+    fun lightAndDarkColorPalettesMeetWcag21AaTextContrast() {
+        assertPaletteMeetsWcagAa("MacLightColors", MacLightColors)
+        assertPaletteMeetsWcagAa("MacDarkColors", MacDarkColors)
+    }
+
+    private fun assertPaletteMeetsWcagAa(paletteName: String, c: OpenstyleColors) {
+        val pairs = listOf(
+            "foreground / background" to (c.foreground to c.background),
+            "foreground / card" to (c.foreground to c.card),
+            "foreground / secondary" to (c.foreground to c.secondary),
+            "primaryForeground / primary" to (c.primaryForeground to c.primary),
+            "mutedForeground / background" to (c.mutedForeground to c.background),
+            "mutedForeground / card" to (c.mutedForeground to c.card),
+            "mutedForeground / secondary" to (c.mutedForeground to c.secondary),
+            "accentPassiveInk / accentPassiveBg (on card)" to (c.accentPassiveInk to compositeOver(c.accentPassiveBg, c.card)),
+            "accentPassiveInk / accentPassiveBg (on background)" to (c.accentPassiveInk to compositeOver(c.accentPassiveBg, c.background)),
+            "liveForeground / live" to (c.liveForeground to c.live),
+            "live / liveTint (on card)" to (c.live to compositeOver(c.liveTint, c.card)),
+            "live / liveTint (on background)" to (c.live to compositeOver(c.liveTint, c.background)),
+            "destructive / card" to (c.destructive to c.card),
+            "destructive / background" to (c.destructive to c.background),
+            "darkCapsuleInk / darkCapsuleBg" to (c.darkCapsuleInk to c.darkCapsuleBg),
+        )
+
+        pairs.forEach { (label, pair) ->
+            val ratio = wcagContrastRatio(pair.first, pair.second)
+            assertTrue(
+                "$paletteName $label contrast ratio (${"%.2f".format(ratio)}:1) must be >= 4.5:1 (WCAG 2.1 AA)",
+                ratio >= 4.5,
+            )
+        }
+    }
+
+    private fun compositeOver(foreground: Color, background: Color): Color {
+        val alpha = foreground.alpha
+        return Color(
+            red = foreground.red * alpha + background.red * (1f - alpha),
+            green = foreground.green * alpha + background.green * (1f - alpha),
+            blue = foreground.blue * alpha + background.blue * (1f - alpha),
+            alpha = 1f,
+        )
+    }
+
+    private fun wcagContrastRatio(c1: Color, c2: Color): Double {
+        val l1 = relativeLuminance(c1)
+        val l2 = relativeLuminance(c2)
+        val lighter = max(l1, l2)
+        val darker = min(l1, l2)
+        return (lighter + 0.05) / (darker + 0.05)
+    }
+
+    private fun relativeLuminance(color: Color): Double {
+        fun linearize(channel: Float): Double {
+            val c = channel.toDouble()
+            return if (c <= 0.03928) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+        }
+        return 0.2126 * linearize(color.red) +
+            0.7152 * linearize(color.green) +
+            0.0722 * linearize(color.blue)
     }
 
     private fun resolveSourceFile(relativeFromRepoRoot: String): File {

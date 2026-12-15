@@ -324,10 +324,11 @@ fun LiveRecordingScreen(
                                     text = formatDurationMs(seg.startMs),
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.Medium,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
                                     color = colors.mutedForeground,
                                     modifier = Modifier
-                                        .width(50.dp)
+                                        .width(52.dp)
                                         .padding(top = 4.dp),
                                 )
                                 Text(
@@ -353,10 +354,11 @@ fun LiveRecordingScreen(
                                         text = formatDurationMs(visiblePartial.startMs),
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
                                         color = colors.live,
                                         modifier = Modifier
-                                            .width(50.dp)
+                                            .width(52.dp)
                                             .padding(top = 4.dp),
                                     )
                                     Text(
