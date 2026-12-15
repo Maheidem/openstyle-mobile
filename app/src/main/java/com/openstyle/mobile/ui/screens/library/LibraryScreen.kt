@@ -9,15 +9,19 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,14 +36,19 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -60,6 +69,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -67,11 +82,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openstyle.mobile.AppContainer
+import com.openstyle.mobile.data.db.TagCodec
 import com.openstyle.mobile.data.db.TranscriptionEntity
+import com.openstyle.mobile.data.db.TranscriptionRepository
 import com.openstyle.mobile.data.db.TranscriptionSource
 import com.openstyle.mobile.data.db.TranscriptionStatus
 import com.openstyle.mobile.model.ModelCatalog
 import com.openstyle.mobile.model.ModelInstallState
+import com.openstyle.mobile.ui.accessibility.AccessibilityLabels
 import com.openstyle.mobile.ui.components.DashedEmptyState
 import com.openstyle.mobile.ui.components.EditorialButton
 import com.openstyle.mobile.ui.components.EditorialButtonStyle
@@ -95,12 +113,7 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
 
-private enum class LibraryFilter {
-    ALL,
-    LIVE,
-    IMPORTED,
-}
-
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
     container: AppContainer,
@@ -113,15 +126,23 @@ fun LibraryScreen(
     val haptics = rememberOpenstyleHaptics()
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
+    var selectedTag by remember { mutableStateOf<String?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateListOf<String>() }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showTrashSheet by remember { mutableStateOf(false) }
+    var pendingPermanentDelete by remember { mutableStateOf<TranscriptionEntity?>(null) }
+    var showEmptyTrashDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    val transcriptions by remember(searchQuery) {
-        container.repository.observeAll(searchQuery)
+    val transcriptions by remember {
+        container.repository.observeAll()
+    }.collectAsState(initial = emptyList())
+
+    val trashedTranscriptions by remember {
+        container.repository.observeTrashed()
     }.collectAsState(initial = emptyList())
 
     val liveState by container.liveRecorder.state.collectAsState()
@@ -137,13 +158,34 @@ fun LibraryScreen(
             ?: ModelCatalog.asrModels.firstOrNull { installStates[it.id] is ModelInstallState.Installed }
     }
 
-    val allItems = transcriptions
-    val liveCount = allItems.count { it.source == TranscriptionSource.LIVE }
-    val importedCount = allItems.count { it.source != TranscriptionSource.LIVE }
-    val filteredTranscriptions = when (selectedFilter) {
-        LibraryFilter.ALL -> allItems
-        LibraryFilter.LIVE -> allItems.filter { it.source == TranscriptionSource.LIVE }
-        LibraryFilter.IMPORTED -> allItems.filter { it.source != TranscriptionSource.LIVE }
+    val availableTags = remember(transcriptions) {
+        collectAvailableTags(transcriptions)
+    }
+    LaunchedEffect(availableTags, selectedTag) {
+        val current = selectedTag
+        if (current != null && availableTags.none { it.equals(current, ignoreCase = true) }) {
+            selectedTag = null
+        }
+    }
+
+    val searchMatched = remember(transcriptions, searchQuery) {
+        filterTranscriptions(
+            items = transcriptions,
+            filter = LibraryFilter.ALL,
+            selectedTag = null,
+            searchQuery = searchQuery,
+        )
+    }
+    val liveCount = searchMatched.count { it.source == TranscriptionSource.LIVE }
+    val importedCount = searchMatched.count { it.source != TranscriptionSource.LIVE }
+    val starredCount = searchMatched.count { it.isStarred }
+    val filteredTranscriptions = remember(transcriptions, selectedFilter, selectedTag, searchQuery) {
+        filterTranscriptions(
+            items = transcriptions,
+            filter = selectedFilter,
+            selectedTag = selectedTag,
+            searchQuery = searchQuery,
+        )
     }
 
     fun exitSelection() {
@@ -166,7 +208,11 @@ fun LibraryScreen(
         scope.launch {
             ids.forEach { container.repository.delete(it) }
             snackbarHostState.showSnackbar(
-                if (ids.size == 1) "1 gravação excluída." else "${ids.size} gravações excluídas.",
+                if (ids.size == 1) {
+                    "1 gravação movida para a Lixeira."
+                } else {
+                    "${ids.size} gravações movidas para a Lixeira."
+                },
             )
             exitSelection()
         }
@@ -218,7 +264,11 @@ fun LibraryScreen(
                                 showDeleteDialog = true
                             },
                             style = EditorialButtonStyle.DESTRUCTIVE_OUTLINE,
-                            modifier = Modifier.weight(1f),
+                            enabled = selectedIds.isNotEmpty(),
+                            contentDescription = AccessibilityLabels.selectionDeleteActionDescription(selectedIds.size),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp),
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
@@ -234,7 +284,11 @@ fun LibraryScreen(
                                 shareSelected()
                             },
                             style = EditorialButtonStyle.OUTLINE,
-                            modifier = Modifier.weight(1f),
+                            enabled = selectedIds.isNotEmpty(),
+                            contentDescription = AccessibilityLabels.selectionShareActionDescription(selectedIds.size),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp),
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Outlined.Share,
@@ -244,37 +298,41 @@ fun LibraryScreen(
                             },
                         )
                     } else {
-                    EditorialButton(
-                        text = if (liveState.isRecording) "Voltar à gravação" else "Gravar ao vivo",
-                        onClick = {
-                            haptics.confirm()
-                            if (hasInstalledModel) onStartRecord() else onOpenModels()
-                        },
-                        style = if (liveState.isRecording) EditorialButtonStyle.LIVE else EditorialButtonStyle.PRIMARY,
-                        modifier = Modifier.weight(1f),
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Mic,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                    )
-                    EditorialButton(
-                        text = "Importar",
-                        onClick = {
-                            if (hasInstalledModel) onImportAudio() else onOpenModels()
-                        },
-                        style = EditorialButtonStyle.OUTLINE,
-                        modifier = Modifier.weight(0.82f),
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.AudioFile,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                    )
+                        EditorialButton(
+                            text = if (liveState.isRecording) "Voltar à gravação" else "Gravar ao vivo",
+                            onClick = {
+                                haptics.confirm()
+                                if (hasInstalledModel) onStartRecord() else onOpenModels()
+                            },
+                            style = if (liveState.isRecording) EditorialButtonStyle.LIVE else EditorialButtonStyle.PRIMARY,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Mic,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                        )
+                        EditorialButton(
+                            text = "Importar",
+                            onClick = {
+                                if (hasInstalledModel) onImportAudio() else onOpenModels()
+                            },
+                            style = EditorialButtonStyle.OUTLINE,
+                            modifier = Modifier
+                                .weight(0.82f)
+                                .heightIn(min = 52.dp),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.AudioFile,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                        )
                     }
                 }
             }
@@ -290,111 +348,164 @@ fun LibraryScreen(
         ) {
             item(key = if (selectionMode) "selection_toolbar" else "header") {
                 if (selectionMode) {
+                    val selectableIds = remember(filteredTranscriptions) {
+                        filteredTranscriptions
+                            .filter { !TranscriptionStatus.isInProgress(it.status) }
+                            .map { it.id }
+                    }
+                    val allSelected = selectableIds.isNotEmpty() && selectableIds.all { it in selectedIds }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             IconButton(
                                 onClick = {
                                     haptics.tick()
                                     exitSelection()
                                 },
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Close,
                                     contentDescription = "Fechar seleção",
                                     tint = colors.foreground,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             MonoEyebrow(
                                 text = if (selectedIds.size == 1) "1 SELECIONADO" else "${selectedIds.size} SELECIONADOS",
                                 color = colors.accentPassiveInk,
+                                modifier = Modifier.semantics {
+                                    contentDescription = AccessibilityLabels.selectionToolbarCountDescription(selectedIds.size)
+                                },
                             )
                         }
                         IconButton(
                             onClick = {
                                 haptics.tick()
-                                selectedIds.clear()
-                                selectedIds.addAll(
-                                    filteredTranscriptions
-                                        .filter { !TranscriptionStatus.isInProgress(it.status) }
-                                        .map { it.id },
-                                )
+                                if (allSelected) {
+                                    selectedIds.clear()
+                                } else {
+                                    selectedIds.clear()
+                                    selectedIds.addAll(selectableIds)
+                                }
                             },
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.SelectAll,
-                                contentDescription = "Selecionar todos",
+                                contentDescription = AccessibilityLabels.selectionToggleAllDescription(allSelected),
                                 tint = colors.foreground,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
                 } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        OpenstyleBrandMark(size = 20.dp)
-                        MonoEyebrow("OPENSTYLE · 100% LOCAL")
-                    }
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (hasInstalledModel) colors.accentPassiveBg else colors.card)
-                            .border(
-                                BorderStroke(
-                                    1.dp,
-                                    if (hasInstalledModel) colors.accentPassiveBorder else colors.border,
-                                ),
-                                RoundedCornerShape(999.dp),
-                            )
-                            .clickable(onClick = onOpenModels)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                        Row(
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OpenstyleBrandMark(size = 20.dp)
+                            MonoEyebrow("OPENSTYLE · 100% LOCAL")
+                        }
                         Box(
                             modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(if (hasInstalledModel) colors.accentPassiveInk else colors.destructive),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = AccessibilityLabels.modelsButtonDescription(
+                                        activeModelLabel = activeModelSpec?.shortLabel,
+                                        hasInstalledModel = hasInstalledModel,
+                                    )
+                                }
+                                .clickable(role = Role.Button, onClick = onOpenModels),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (hasInstalledModel) colors.accentPassiveBg else colors.card)
+                                    .border(
+                                        BorderStroke(
+                                            1.dp,
+                                            if (hasInstalledModel) colors.accentPassiveBorder else colors.border,
+                                        ),
+                                        RoundedCornerShape(999.dp),
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (hasInstalledModel) colors.accentPassiveInk else colors.destructive),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = activeModelSpec?.shortLabel ?: "INSTALAR MODELO",
+                                    color = if (hasInstalledModel) colors.accentPassiveInk else colors.foreground,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.sp,
+                                    lineHeight = 13.sp,
+                                    letterSpacing = 0.7.sp,
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.Tune,
+                                    contentDescription = null,
+                                    tint = if (hasInstalledModel) colors.accentPassiveInk else colors.mutedForeground,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         Text(
-                            text = activeModelSpec?.shortLabel ?: "INSTALAR MODELO",
-                            color = if (hasInstalledModel) colors.accentPassiveInk else colors.foreground,
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.7.sp,
+                            text = "Biblioteca",
+                            color = colors.foreground,
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 32.sp,
+                            lineHeight = 40.sp,
+                            letterSpacing = (-0.64).sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Icon(
-                            imageVector = Icons.Outlined.Tune,
-                            contentDescription = "Modelos e Ajustes",
-                            tint = if (hasInstalledModel) colors.accentPassiveInk else colors.mutedForeground,
-                            modifier = Modifier.size(13.dp),
+                        TrashHeaderChip(
+                            count = trashedTranscriptions.size,
+                            onClick = {
+                                haptics.tick()
+                                showTrashSheet = true
+                            },
                         )
                     }
-                }
-                }
-
-                if (!selectionMode) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    PageHeader(
-                        title = "Biblioteca",
-                        subtitle = "Gravações ao vivo e áudios importados transcritos localmente no aparelho.",
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        text = "Gravações ao vivo e áudios importados transcritos localmente no aparelho.",
+                        color = colors.mutedForeground,
+                        fontFamily = UrbanistFamily,
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
                     )
                 }
             }
@@ -403,10 +514,11 @@ fun LibraryScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(colors.card)
                         .border(1.dp, colors.border, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                        .padding(start = 16.dp, end = if (searchQuery.isNotEmpty()) 4.dp else 16.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -423,6 +535,7 @@ fun LibraryScreen(
                                 color = colors.mutedForeground,
                                 fontFamily = UrbanistFamily,
                                 fontSize = 14.sp,
+                                lineHeight = 19.sp,
                             )
                         }
                         BasicTextField(
@@ -434,20 +547,25 @@ fun LibraryScreen(
                                 color = colors.foreground,
                                 fontFamily = UrbanistFamily,
                                 fontSize = 14.sp,
+                                lineHeight = 19.sp,
                             ),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics {
+                                    contentDescription = "Buscar gravações por título ou palavra transcrita"
+                                },
                         )
                     }
                     if (searchQuery.isNotEmpty()) {
                         IconButton(
                             onClick = { searchQuery = "" },
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Close,
                                 contentDescription = "Limpar busca",
                                 tint = colors.mutedForeground,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -485,7 +603,7 @@ fun LibraryScreen(
                 }
             }
 
-            if (allItems.isNotEmpty() || selectedFilter != LibraryFilter.ALL) {
+            if (transcriptions.isNotEmpty() || selectedFilter != LibraryFilter.ALL || selectedTag != null) {
                 item(key = "filter_pills") {
                     Row(
                         modifier = Modifier
@@ -495,36 +613,100 @@ fun LibraryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val filterItems = listOf(
-                            Triple(LibraryFilter.ALL, "Todos", allItems.size),
+                            Triple(LibraryFilter.ALL, "Todos", searchMatched.size),
                             Triple(LibraryFilter.LIVE, "Ao vivo", liveCount),
                             Triple(LibraryFilter.IMPORTED, "Importados", importedCount),
+                            Triple(LibraryFilter.STARRED, "Favoritos", starredCount),
                         )
                         filterItems.forEach { (filter, label, count) ->
-                            val selected = selectedFilter == filter
+                            val isSelected = selectedFilter == filter
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) colors.foreground else colors.card)
-                                    .border(
-                                        1.dp,
-                                        if (selected) colors.foreground else colors.border,
-                                        RoundedCornerShape(999.dp),
-                                    )
-                                    .clickable {
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.Button
+                                        selected = isSelected
+                                        contentDescription = AccessibilityLabels.filterChipDescription(label, count)
+                                    }
+                                    .clickable(role = Role.Button) {
                                         if (selectedFilter != filter) {
                                             haptics.tick()
                                             selectedFilter = filter
                                         }
-                                    }
-                                    .padding(horizontal = 13.dp, vertical = 6.dp),
+                                    },
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    text = "$label ($count)",
-                                    fontFamily = UrbanistFamily,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    fontSize = 12.5.sp,
-                                    color = if (selected) colors.background else colors.mutedForeground,
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (isSelected) colors.foreground else colors.card)
+                                        .border(
+                                            1.dp,
+                                            if (isSelected) colors.foreground else colors.border,
+                                            RoundedCornerShape(999.dp),
+                                        )
+                                        .padding(horizontal = 13.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = "$label ($count)",
+                                        fontFamily = UrbanistFamily,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 16.sp,
+                                        color = if (isSelected) colors.background else colors.mutedForeground,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (availableTags.isNotEmpty()) {
+                item(key = "tag_filter_pills") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        availableTags.forEach { tag ->
+                            val isSelected = selectedTag?.equals(tag, ignoreCase = true) == true
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.Button
+                                        selected = isSelected
+                                        contentDescription = AccessibilityLabels.tagFilterDescription(tag)
+                                    }
+                                    .clickable(role = Role.Button) {
+                                        haptics.tick()
+                                        selectedTag = if (isSelected) null else tag
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (isSelected) colors.accentPassiveBg else colors.card)
+                                        .border(
+                                            1.dp,
+                                            if (isSelected) colors.accentPassiveBorder else colors.border,
+                                            RoundedCornerShape(999.dp),
+                                        )
+                                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                                ) {
+                                    Text(
+                                        text = "#$tag",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp,
+                                        color = if (isSelected) colors.accentPassiveInk else colors.mutedForeground,
+                                    )
+                                }
                             }
                         }
                     }
@@ -534,11 +716,19 @@ fun LibraryScreen(
             if (filteredTranscriptions.isEmpty()) {
                 item(key = "empty_list") {
                     DashedEmptyState {
-                        MonoEyebrow(if (searchQuery.isBlank() && selectedFilter == LibraryFilter.ALL) "NENHUMA TRANSCRIÇÃO" else "SEM RESULTADOS")
+                        MonoEyebrow(
+                            if (searchQuery.isBlank() && selectedFilter == LibraryFilter.ALL && selectedTag == null) {
+                                "NENHUMA TRANSCRIÇÃO"
+                            } else {
+                                "SEM RESULTADOS"
+                            },
+                        )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = when {
                                 searchQuery.isNotBlank() -> "Nenhum trecho encontrado para \"$searchQuery\"."
+                                selectedTag != null -> "Nenhuma gravação encontrada com a tag #$selectedTag."
+                                selectedFilter == LibraryFilter.STARRED -> "Nenhuma gravação favorita encontrada."
                                 selectedFilter == LibraryFilter.LIVE -> "Nenhuma gravação ao vivo encontrada."
                                 selectedFilter == LibraryFilter.IMPORTED -> "Nenhum áudio importado encontrado."
                                 else -> "Toque em Gravar ao vivo ou compartilhe um áudio do WhatsApp para começar."
@@ -568,6 +758,12 @@ fun LibraryScreen(
                         item = item,
                         selectionMode = selectionMode,
                         selected = item.id in selectedIds,
+                        onToggleStar = {
+                            haptics.tick()
+                            scope.launch {
+                                container.repository.setStarred(item.id, !item.isStarred)
+                            }
+                        },
                         onClick = {
                             if (selectionMode) {
                                 haptics.tick()
@@ -604,7 +800,7 @@ fun LibraryScreen(
             containerColor = colors.card,
             title = {
                 Text(
-                    text = "Excluir gravações?",
+                    text = "Mover para a Lixeira?",
                     color = colors.foreground,
                     fontFamily = SpaceGroteskFamily,
                     fontWeight = FontWeight.SemiBold,
@@ -614,9 +810,9 @@ fun LibraryScreen(
             text = {
                 Text(
                     text = if (selectedIds.size == 1) {
-                        "A gravação selecionada e seu áudio serão excluídos do aparelho."
+                        "1 gravação será movida para a Lixeira. Você poderá restaurá-la em até 30 dias."
                     } else {
-                        "As ${selectedIds.size} gravações selecionadas e seus áudios serão excluídos do aparelho."
+                        "${selectedIds.size} gravações serão movidas para a Lixeira. Você poderá restaurá-las em até 30 dias."
                     },
                     color = colors.mutedForeground,
                     fontFamily = UrbanistFamily,
@@ -631,7 +827,7 @@ fun LibraryScreen(
                         deleteSelected()
                     },
                 ) {
-                    Text("Excluir", color = colors.destructive, fontWeight = FontWeight.SemiBold)
+                    Text("Mover para Lixeira", color = colors.destructive, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -641,40 +837,412 @@ fun LibraryScreen(
             },
         )
     }
+
+    if (showTrashSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showTrashSheet = false },
+            containerColor = colors.background,
+        ) {
+            TrashSheetContent(
+                items = trashedTranscriptions,
+                onRestore = { item ->
+                    haptics.confirm()
+                    scope.launch {
+                        container.repository.restore(item.id)
+                        snackbarHostState.showSnackbar("Gravação restaurada para a Biblioteca.")
+                    }
+                },
+                onRequestPermanentDelete = { item ->
+                    haptics.tick()
+                    pendingPermanentDelete = item
+                },
+                onRequestEmptyTrash = {
+                    haptics.tick()
+                    showEmptyTrashDialog = true
+                },
+            )
+        }
+    }
+
+    pendingPermanentDelete?.let { item ->
+        AlertDialog(
+            onDismissRequest = { pendingPermanentDelete = null },
+            containerColor = colors.card,
+            title = {
+                Text(
+                    text = "Excluir permanentemente?",
+                    color = colors.foreground,
+                    fontFamily = SpaceGroteskFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp,
+                )
+            },
+            text = {
+                Text(
+                    text = "\"${item.title}\" e seu arquivo de áudio serão removidos do aparelho. Esta ação não pode ser desfeita.",
+                    color = colors.mutedForeground,
+                    fontFamily = UrbanistFamily,
+                    fontSize = 13.5.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val targetId = item.id
+                        pendingPermanentDelete = null
+                        haptics.confirm()
+                        scope.launch {
+                            container.repository.permanentlyDelete(targetId)
+                            snackbarHostState.showSnackbar("Gravação excluída permanentemente.")
+                        }
+                    },
+                ) {
+                    Text("Excluir", color = colors.destructive, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPermanentDelete = null }) {
+                    Text("Cancelar", color = colors.mutedForeground)
+                }
+            },
+        )
+    }
+
+    if (showEmptyTrashDialog) {
+        AlertDialog(
+            onDismissRequest = { showEmptyTrashDialog = false },
+            containerColor = colors.card,
+            title = {
+                Text(
+                    text = "Esvaziar lixeira?",
+                    color = colors.foreground,
+                    fontFamily = SpaceGroteskFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp,
+                )
+            },
+            text = {
+                val count = trashedTranscriptions.size
+                Text(
+                    text = if (count == 1) {
+                        "1 gravação e seu arquivo de áudio serão removidos permanentemente. Esta ação não pode ser desfeita."
+                    } else {
+                        "$count gravações e seus arquivos de áudio serão removidos permanentemente. Esta ação não pode ser desfeita."
+                    },
+                    color = colors.mutedForeground,
+                    fontFamily = UrbanistFamily,
+                    fontSize = 13.5.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showEmptyTrashDialog = false
+                        haptics.confirm()
+                        scope.launch {
+                            val removed = container.repository.emptyTrash()
+                            snackbarHostState.showSnackbar(
+                                if (removed == 1) {
+                                    "1 gravação removida permanentemente."
+                                } else {
+                                    "$removed gravações removidas permanentemente."
+                                },
+                            )
+                        }
+                    },
+                ) {
+                    Text("Esvaziar", color = colors.destructive, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmptyTrashDialog = false }) {
+                    Text("Cancelar", color = colors.mutedForeground)
+                }
+            },
+        )
+    }
 }
 
+@Composable
+private fun TrashHeaderChip(
+    count: Int,
+    onClick: () -> Unit,
+) {
+    val colors = OpenstyleTheme.colors
+    val hasItems = count > 0
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = AccessibilityLabels.trashChipDescription(count)
+            }
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(shape)
+                .background(if (hasItems) colors.secondary else colors.card)
+                .border(1.dp, colors.border, shape)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = null,
+                tint = if (hasItems) colors.foreground else colors.mutedForeground,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = if (hasItems) "Lixeira ($count)" else "Lixeira",
+                color = if (hasItems) colors.foreground else colors.mutedForeground,
+                fontFamily = UrbanistFamily,
+                fontWeight = if (hasItems) FontWeight.SemiBold else FontWeight.Medium,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TrashSheetContent(
+    items: List<TranscriptionEntity>,
+    onRestore: (TranscriptionEntity) -> Unit,
+    onRequestPermanentDelete: (TranscriptionEntity) -> Unit,
+    onRequestEmptyTrash: () -> Unit,
+) {
+    val colors = OpenstyleTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 20.dp),
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "Lixeira",
+                color = colors.foreground,
+                fontFamily = SpaceGroteskFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 22.sp,
+                lineHeight = 28.sp,
+            )
+            if (items.isNotEmpty()) {
+                TextButton(
+                    onClick = onRequestEmptyTrash,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = AccessibilityLabels.emptyTrashDescription(items.size)
+                        },
+                ) {
+                    Text(
+                        text = "Esvaziar lixeira",
+                        color = colors.destructive,
+                        fontFamily = UrbanistFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = "Itens na lixeira são removidos após ${TranscriptionRepository.DEFAULT_TRASH_RETENTION_DAYS} dias.",
+            color = colors.mutedForeground,
+            fontFamily = UrbanistFamily,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        if (items.isEmpty()) {
+            DashedEmptyState {
+                MonoEyebrow("LIXEIRA VAZIA")
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Nenhuma gravação na lixeira.",
+                    color = colors.mutedForeground,
+                    fontFamily = UrbanistFamily,
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(items, key = { it.id }) { item ->
+                    TrashedTranscriptionCard(
+                        item = item,
+                        onRestore = { onRestore(item) },
+                        onPermanentDelete = { onRequestPermanentDelete(item) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrashedTranscriptionCard(
+    item: TranscriptionEntity,
+    onRestore: () -> Unit,
+    onPermanentDelete: () -> Unit,
+) {
+    val colors = OpenstyleTheme.colors
+    val daysRemaining = remember(item.deletedAt) {
+        computeTrashDaysRemaining(item.deletedAt)
+    }
+    EditorialCard(padding = PaddingValues(14.dp)) {
+        Text(
+            text = item.title,
+            color = colors.foreground,
+            fontFamily = UrbanistFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.5.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        val deletedLabel = item.deletedAt?.let { formatRelativeDate(it) } ?: formatRelativeDate(item.createdAt)
+        val expiryLabel = when {
+            daysRemaining <= 0 -> "EXPIRA HOJE"
+            daysRemaining == 1 -> "EXPIRA EM 1 DIA"
+            else -> "EXPIRA EM $daysRemaining DIAS"
+        }
+        Text(
+            text = "$deletedLabel · $expiryLabel",
+            color = colors.mutedForeground,
+            fontFamily = JetBrainsMonoFamily,
+            fontSize = 10.sp,
+            letterSpacing = 0.5.sp,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            EditorialButton(
+                text = "Restaurar",
+                onClick = onRestore,
+                style = EditorialButtonStyle.OUTLINE,
+                contentDescription = AccessibilityLabels.restoreTrashItemDescription(item.title),
+                modifier = Modifier.weight(1f),
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.RestoreFromTrash,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+            )
+            EditorialButton(
+                text = "Excluir",
+                onClick = onPermanentDelete,
+                style = EditorialButtonStyle.DESTRUCTIVE_OUTLINE,
+                contentDescription = AccessibilityLabels.permanentlyDeleteTrashItemDescription(item.title),
+                modifier = Modifier.weight(1f),
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+            )
+        }
+    }
+}
+
+private fun computeTrashDaysRemaining(
+    deletedAt: Long?,
+    nowMs: Long = System.currentTimeMillis(),
+    retentionDays: Int = TranscriptionRepository.DEFAULT_TRASH_RETENTION_DAYS,
+): Int {
+    if (deletedAt == null) return retentionDays
+    val elapsedMs = (nowMs - deletedAt).coerceAtLeast(0L)
+    val elapsedDays = (elapsedMs / TranscriptionRepository.MILLIS_PER_DAY).toInt()
+    return (retentionDays - elapsedDays).coerceAtLeast(0)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TranscriptionListCard(
     item: TranscriptionEntity,
     selectionMode: Boolean,
     selected: Boolean,
+    onToggleStar: () -> Unit,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
 ) {
     val colors = OpenstyleTheme.colors
     val isInProgress = TranscriptionStatus.isInProgress(item.status)
     val isLiveActive = item.status == TranscriptionStatus.RECORDING
+    val itemTags = remember(item.tagsJson) { TagCodec.decode(item.tagsJson) }
+    val starColor = if (colors.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
     val sourceLabel = when (item.source) {
         TranscriptionSource.LIVE -> "AO VIVO"
         TranscriptionSource.SHARE -> "WHATSAPP · SHARE"
         else -> "ARQUIVO"
     }
+    val durationLabel = remember(item.durationMs) {
+        if (item.durationMs > 0L) formatDurationMs(item.durationMs) else null
+    }
+    val cardDescription = remember(
+        item.title,
+        durationLabel,
+        item.isStarred,
+        itemTags,
+        selectionMode,
+        selected,
+    ) {
+        AccessibilityLabels.libraryCardDescription(
+            title = item.title,
+            durationLabel = durationLabel,
+            isStarred = item.isStarred,
+            tags = itemTags,
+            inSelectionMode = selectionMode,
+            isSelected = selected,
+        )
+    }
 
     EditorialCard(
+        modifier = Modifier.semantics {
+            contentDescription = cardDescription
+            role = Role.Button
+            if (selectionMode) {
+                this.selected = selected
+                stateDescription = if (selected) "Selecionada" else "Não selecionada"
+            }
+        },
         highlighted = selected || (isInProgress && !isLiveActive),
         liveHighlighted = isLiveActive,
         onClick = onClick,
         onLongClick = onLongPress,
         padding = PaddingValues(16.dp),
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (selectionMode) {
                     Box(
@@ -704,17 +1272,39 @@ private fun TranscriptionListCard(
                     isInProgress -> PassiveBadge(text = sourceLabel, showDot = true)
                     else -> NeutralBadge(text = sourceLabel)
                 }
-                if (item.durationMs > 0L) {
-                    NeutralBadge(text = formatDurationMs(item.durationMs))
+                if (durationLabel != null) {
+                    NeutralBadge(text = durationLabel)
                 }
             }
-            Text(
-                text = formatRelativeDate(item.createdAt),
-                color = colors.mutedForeground,
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
-                letterSpacing = 0.5.sp,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = formatRelativeDate(item.createdAt),
+                    color = colors.mutedForeground,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    letterSpacing = 0.5.sp,
+                )
+                IconButton(
+                    onClick = onToggleStar,
+                    enabled = !selectionMode,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = if (item.isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                        contentDescription = if (item.isStarred) {
+                            "Remover ${item.title} dos favoritos"
+                        } else {
+                            "Favoritar ${item.title}"
+                        },
+                        tint = if (item.isStarred) starColor else colors.mutedForeground.copy(alpha = if (selectionMode) 0.4f else 0.75f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -772,6 +1362,42 @@ private fun TranscriptionListCard(
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+
+        if (itemTags.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                itemTags.take(3).forEach { tag ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.secondary)
+                            .border(1.dp, colors.border, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "#$tag",
+                            color = colors.mutedForeground,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 10.sp,
+                            lineHeight = 13.sp,
+                        )
+                    }
+                }
+                if (itemTags.size > 3) {
+                    Text(
+                        text = "+${itemTags.size - 3}",
+                        color = colors.mutedForeground,
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))

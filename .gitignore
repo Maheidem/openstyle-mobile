@@ -21,3 +21,6 @@ keystore.properties
 # Native dependency & benchmark artifacts
 third_party/transcribe.cpp/
 .bench-cache/
+
+# Machine-local private skill configs (Play Console IDs, LAN URLs, cert hashes)
+.agents/skills/**/local-env.md

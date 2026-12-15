@@ -44,6 +44,9 @@ data class TranscriptionEntity(
     val errorMessage: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
+    val deletedAt: Long? = null,
+    val isStarred: Boolean = false,
+    val tagsJson: String = "[]",
 )
 
 @Entity(
@@ -66,4 +69,5 @@ data class TranscriptSegmentEntity(
     val endMs: Long,
     val text: String,
     val wordsJson: String = "[]",
+    val isEdited: Boolean = false,
 )

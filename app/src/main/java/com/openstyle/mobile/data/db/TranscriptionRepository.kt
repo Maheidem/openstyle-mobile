@@ -11,6 +11,8 @@ class TranscriptionRepository(
 ) {
     fun observeAll(query: String = ""): Flow<List<TranscriptionEntity>> = dao.observeAll(query.trim())
 
+    fun observeTrashed(): Flow<List<TranscriptionEntity>> = dao.observeTrashed()
+
     fun observeById(id: String): Flow<TranscriptionEntity?> = dao.observeById(id)
 
     fun observeSegments(id: String): Flow<List<TranscriptSegmentEntity>> = dao.observeSegments(id)
@@ -58,6 +60,23 @@ class TranscriptionRepository(
         }
     }
 
+    suspend fun setStarred(
+        id: String,
+        isStarred: Boolean,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
+        dao.setStarred(id = id, isStarred = isStarred, updatedAt = updatedAt)
+    }
+
+    suspend fun updateTags(
+        id: String,
+        tags: List<String>,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
+        val encoded = TagCodec.encode(tags)
+        dao.updateTags(id = id, tagsJson = encoded, updatedAt = updatedAt)
+    }
+
     suspend fun appendSegment(
         transcriptionId: String,
         chunkIndex: Int,
@@ -94,6 +113,24 @@ class TranscriptionRepository(
         )
     }
 
+    suspend fun updateSegmentText(
+        transcriptionId: String,
+        segmentId: Long,
+        newText: String,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
+        val trimmed = newText.trim()
+        if (trimmed.isEmpty()) return
+        dao.updateSegmentText(segmentId = segmentId, text = trimmed, isEdited = true)
+        val segments = dao.getSegmentsOnce(transcriptionId)
+        val joined = segments.map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n")
+        dao.updateFullText(
+            id = transcriptionId,
+            fullText = joined,
+            updatedAt = updatedAt,
+        )
+    }
+
     suspend fun clearSegmentsForRetranscribe(
         id: String,
         modelId: String,
@@ -121,11 +158,54 @@ class TranscriptionRepository(
     }
 
     suspend fun delete(id: String) {
+        softDelete(id)
+    }
+
+    suspend fun softDelete(id: String, deletedAt: Long = System.currentTimeMillis()) {
+        dao.softDelete(id, deletedAt)
+    }
+
+    suspend fun restore(id: String) {
+        dao.restore(id, System.currentTimeMillis())
+    }
+
+    suspend fun permanentlyDelete(id: String) {
         val cur = dao.getById(id)
-        if (cur?.audioPath != null) {
-            runCatching { File(cur.audioPath).delete() }
+        if (!cur?.audioPath.isNullOrBlank()) {
+            runCatching { File(cur!!.audioPath!!).delete() }
         }
         dao.deleteById(id)
+    }
+
+    suspend fun emptyTrash(): Int {
+        val trashed = dao.getTrashed()
+        for (item in trashed) {
+            if (!item.audioPath.isNullOrBlank()) {
+                runCatching { File(item.audioPath).delete() }
+            }
+            dao.deleteById(item.id)
+        }
+        return trashed.size
+    }
+
+    suspend fun purgeExpiredTrash(
+        nowMs: Long = System.currentTimeMillis(),
+        retentionDays: Int = DEFAULT_TRASH_RETENTION_DAYS,
+    ): Int {
+        val cutoffMs = nowMs - retentionDays * MILLIS_PER_DAY
+        val expired = dao.getExpiredTrashed(cutoffMs)
+        for (item in expired) {
+            if (!item.audioPath.isNullOrBlank()) {
+                runCatching { File(item.audioPath).delete() }
+            }
+            dao.deleteById(item.id)
+        }
+        return expired.size
+    }
+
+    companion object {
+        const val DEFAULT_TRASH_RETENTION_DAYS = 30
+        const val MILLIS_PER_DAY = 86_400_000L
     }
 
     suspend fun recoverInterruptedOnStartup(): Int {

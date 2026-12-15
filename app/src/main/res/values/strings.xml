@@ -4,4 +4,11 @@
     <string name="shortcut_record_long">Iniciar gravação ao vivo</string>
     <string name="shortcut_import_short">Importar áudio</string>
     <string name="shortcut_import_long">Importar arquivo de áudio</string>
+    <string name="widget_record_label">Gravar · Openstyle</string>
+    <string name="widget_record_title">Gravar</string>
+    <string name="widget_record_subtitle">Openstyle</string>
+    <string name="widget_record_description">Iniciar gravação e transcrição ao vivo localmente</string>
+    <string name="widget_record_icon_desc">Iniciar gravação ao vivo</string>
+    <string name="quick_tile_record_label">Gravar Openstyle</string>
+    <string name="quick_tile_record_subtitle">100% local</string>
 </resources>

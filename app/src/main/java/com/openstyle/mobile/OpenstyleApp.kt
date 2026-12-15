@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.os.Bundle
+import android.util.Log
 import com.openstyle.mobile.asr.AsrEngineManager
 import com.openstyle.mobile.audio.LiveRecorder
 import com.openstyle.mobile.data.db.OpenstyleDatabase
@@ -92,7 +93,10 @@ class OpenstyleApp : Application() {
             },
         )
         container.appScope.launch(Dispatchers.IO) {
-            container.repository.recoverInterruptedOnStartup()
+            runCatching { container.repository.recoverInterruptedOnStartup() }
+                .onFailure { err -> Log.w("OpenstyleApp", "Failed to recover interrupted transcriptions", err) }
+            runCatching { container.repository.purgeExpiredTrash() }
+                .onFailure { err -> Log.w("OpenstyleApp", "Failed to purge expired trash", err) }
         }
     }
 

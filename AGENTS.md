@@ -22,7 +22,7 @@ Core scope:
 
 ## Architecture & key decisions
 
-- **Stack**: Native Android — **Kotlin + Jetpack Compose + Material 3**, single-module (`app`) Gradle Kotlin DSL project (`compileSdk = 36`, `minSdk = 29`, `targetSdk = 36`, `arm64-v8a` only; currently `versionCode = 6`, `versionName = "1.0.1"`).
+- **Stack**: Native Android — **Kotlin + Jetpack Compose + Material 3**, single-module (`app`) Gradle Kotlin DSL project (`compileSdk = 36`, `minSdk = 29`, `targetSdk = 36`, `arm64-v8a` only; currently `versionCode = 7`, `versionName = "1.1.0"`).
 - **Primary ASR Runtime (`transcribe.cpp` / GGML + GGUF)**: Built natively via CMake/NDK (`third_party/transcribe.cpp`, pinned at commit `fcdf11c` via `scripts/fetch-transcribe-cpp.sh`, wrapped by `app/src/main/cpp/openstyle_asr_jni.cpp`). Chosen over `sherpa-onnx` after Phase 0 verification because `transcribe.cpp` runs **Cohere Transcribe 2.0 (Full 2.1B)** and **Nano (450M)** from single-file `mmap`-backed GGUFs (`Q8_0`, `Q5_K_M`, `Q4_K_M`) with:
   - **Native 10 ms word timestamps** (CTC + boundary heads in F32, no separate forced aligner needed),
   - **`language=auto`** + explicit language hints (`pt`, `en`, + 12 others),
@@ -69,11 +69,17 @@ Core scope:
 
 ## Current status & next step
 
-- **Status**: **v1.0.1 (`versionCode = 6`, API 36, 16 KB) submitted to Google Play Production & published on GitHub Releases (2026-12-15)**:
-  - **History**: Phases 0–4 (transcribe.cpp benchmarking, model catalog/downloader, Room + zero-FFmpeg decoder + ForegroundService + Share-Sheet import, LiveRecorder, Editorial design system) verified on `SM-S938B` and mid-range `SM-X610`; then v0.4.0 guided onboarding + friendly model families, live recording v2 + sticky auto-follow player, in-transcript search + SRT export, Mac-style reskin v3.3, FGS stop-notification fix (`74d9e7c`), v1.0.0 release prep (`ef6fc92`), and v1.0.1 Library multi-select (`028dcd7` / `81d88fd`).
+- **Status**: **v1.1.0 (`versionCode = 7`, API 36, 16 KB) published on GitHub Releases & staged on Google Play Closed Testing Alpha (2026-12-15)**:
+  - **History**: Phases 0–4 verified on `SM-S938B` and mid-range `SM-X610`; v0.4.0 guided onboarding + friendly model families, live recording v2 + sticky auto-follow player, in-transcript search + SRT export, Mac-style reskin v3.3, FGS stop-notification fix (`74d9e7c`), v1.0.0 release prep (`ef6fc92`), v1.0.1 Library multi-select (`028dcd7` / `81d88fd`), and **v1.1.0 UX parity P0 bundle** (6 tasks tracked end-to-end on Pulse board **OpenStyle - Mobile**).
+  - **UX parity P0 bundle (shipped in v1.1.0)**:
+    - **Trash & restore** (Room `MIGRATION_1_2` `deletedAt`): soft-delete across single & bulk delete, **Lixeira** bottom sheet with 30-day retention, per-item restore & explicit permanent-delete confirmations, and automatic 30-day startup purge (`OpenstyleApp`).
+    - **Inline segment editing** (Room `MIGRATION_2_3` `isEdited`): in-place segment editing in `TranscriptDetailScreen` with `"Editado"` provenance badge, preserving `wordsJson` and recomputing parent `fullText`.
+    - **Star, tags & library filter** (Room `MIGRATION_3_4` `isStarred`, `tagsJson`): dependency-free `TagCodec`, non-destructive `LibraryFilter`, **Favoritos** and `#tag` filter chips in `LibraryScreen`, star toggle + `+ Tag` dialog in `TranscriptDetailScreen`.
+    - **Record widget + Quick Settings tile**: `RecordWidgetProvider` (2×1 Editorial widget) and `RecordQuickTileService` sharing `RecordLaunchContract` to open `MainActivity` → `LiveRecordingScreen` + FGS notification with zero new `<uses-permission>` entries.
+    - **Accessibility & dynamic-type pass**: PT-BR `AccessibilityLabels` for TalkBack semantics/roles/48dp touch targets, de-crowded `TranscriptDetailScreen` top bar (`Mais ações` overflow menu), `FlowRow` + `heightIn(min)` + proportional `sp` lineHeights verified up to `font_scale = 2.0`.
+    - **Play listing refresh**: refreshed `1080×2400` PNG screenshots in `store_assets/screenshots/` reflecting the shipped UI.
   - **Distribution (2026-12-15)**:
-    - **Google Play Store (`com.openstyle.mobile`)**: Developer account verified as **Organization** (all checks green, 12-tester/14-day personal gate lifted). **`6 (1.0.1)`** is **submitted for full worldwide Production review** (all countries/regions enabled; managed publishing off so it goes live automatically upon approval). `Teste fechado - Alpha` remains Active on `5 (1.0.0)` while `Teste interno` is paused.
-    - **GitHub**: Public MIT repo `github.com/Maheidem/openstyle-mobile` with signed Obtainium-compatible APK releases (`v1.0.0` and `v1.0.1`).
-  - **Library multi-select (shipped in v1.0.1)**: long-press a `Biblioteca` card to enter selection mode (haptic tick); tap toggles; toolbar with count / Select all / Excluir / Compartilhar / close; back gesture exits and clears; in-progress recordings (RECORDING/QUEUED/TRANSCRIBING/DECODING) are excluded with a hint snackbar. Bulk delete reuses `TranscriptionRepository.delete(id)` behind a confirmation dialog; bulk share writes one `.md` per recording (`TranscriptShareExporter` over `ExportFormatter.formatMarkdown`) into `cache/shared_md/` and opens sequential share sheets through a cache-rooted `FileProvider` (`res/xml/file_paths.xml`). Implemented and device-verified on `SM-S938B` (6/6 verification scenarios passed) and tracked end-to-end on the Pulse board **OpenStyle - Mobile** (Story → Ideation → Refinement → Spec → 4 Tasks, all done).
-  - **Tests**: 28/28 JVM unit tests + 5/5 real-device `SM-S938B` instrumented E2E tests passing.
-- **Next step**: Monitor Google Play Production review approval for `6 (1.0.1)`; optional **Phase 5** (sequential local LLM cleanup/summary via LiteRT-LM / Gemma 4 E2B) when ready.
+    - **Google Play Store (`com.openstyle.mobile`)**: Developer account verified as **Organization**. **`6 (1.0.1)`** is currently under active worldwide Production review; **`7 (1.1.0)`** is uploaded, validated (0 errors, pt-BR release notes), and saved on **`Teste fechado - Alpha`** awaiting submission (held so it does not restart the active Production `6 (1.0.1)` review). `Teste interno` remains paused.
+    - **GitHub**: Public MIT repo `github.com/Maheidem/openstyle-mobile` with signed Obtainium-compatible APK releases (`v1.0.0`, `v1.0.1`, and `v1.1.0`).
+  - **Tests**: 47/47 JVM unit tests passing + live on-device verification on `SM_G985F` (all 7 P0 scenarios) and `SM-S938B` (5/5 instrumented E2E tests).
+- **Next step**: Submit `7 (1.1.0)` on Play Console once `6 (1.0.1)` clears Production review (or promote directly); optional **Phase 5** (sequential local LLM cleanup/summary via LiteRT-LM / Gemma 4 E2B) when ready.

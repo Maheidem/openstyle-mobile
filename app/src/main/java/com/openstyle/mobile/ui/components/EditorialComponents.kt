@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,7 +45,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -92,8 +99,10 @@ fun PageHeader(
             fontFamily = SpaceGroteskFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 32.sp,
-            lineHeight = 36.sp,
+            lineHeight = 40.sp,
             letterSpacing = (-0.64).sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
         if (!subtitle.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(5.dp))
@@ -139,8 +148,12 @@ fun EditorialCard(
             .then(
                 when {
                     onClick != null && onLongClick != null ->
-                        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                    onClick != null -> Modifier.clickable(onClick = onClick)
+                        Modifier.combinedClickable(
+                            role = Role.Button,
+                            onClick = onClick,
+                            onLongClick = onLongClick,
+                        )
+                    onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)
                     else -> Modifier
                 },
             ),
@@ -224,6 +237,7 @@ fun PassiveBadge(
             fontFamily = JetBrainsMonoFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = 10.sp,
+            lineHeight = 13.sp,
             letterSpacing = 0.7.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -334,6 +348,7 @@ fun LiveBadge(
             fontFamily = JetBrainsMonoFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = 10.sp,
+            lineHeight = 13.sp,
             letterSpacing = 0.7.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -363,6 +378,7 @@ fun NeutralBadge(
             fontFamily = JetBrainsMonoFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 10.sp,
+            lineHeight = 13.sp,
             letterSpacing = 0.6.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -429,11 +445,23 @@ fun EditorialButton(
     modifier: Modifier = Modifier,
     style: EditorialButtonStyle = EditorialButtonStyle.PRIMARY,
     enabled: Boolean = true,
+    contentDescription: String? = null,
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val colors = OpenstyleTheme.colors
     val shape = RoundedCornerShape(999.dp)
-    val contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp)
+    val contentPadding = PaddingValues(horizontal = 16.dp, vertical = 11.dp)
+    val buttonModifier = modifier
+        .heightIn(min = 48.dp)
+        .then(
+            if (contentDescription != null) {
+                Modifier.semantics {
+                    this.contentDescription = contentDescription
+                }
+            } else {
+                Modifier
+            },
+        )
 
     when (style) {
         EditorialButtonStyle.PRIMARY, EditorialButtonStyle.SECONDARY, EditorialButtonStyle.LIVE -> {
@@ -445,7 +473,7 @@ fun EditorialButton(
             }
             Button(
                 onClick = onClick,
-                modifier = modifier,
+                modifier = buttonModifier,
                 enabled = enabled,
                 shape = shape,
                 contentPadding = contentPadding,
@@ -466,7 +494,10 @@ fun EditorialButton(
                     fontFamily = UrbanistFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
-                    maxLines = 1,
+                    lineHeight = 18.sp,
+                    maxLines = 2,
+                    softWrap = true,
+                    textAlign = TextAlign.Center,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -481,7 +512,7 @@ fun EditorialButton(
             }
             OutlinedButton(
                 onClick = onClick,
-                modifier = modifier,
+                modifier = buttonModifier,
                 enabled = enabled,
                 shape = shape,
                 contentPadding = contentPadding,
@@ -501,7 +532,10 @@ fun EditorialButton(
                     fontFamily = UrbanistFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
-                    maxLines = 1,
+                    lineHeight = 18.sp,
+                    maxLines = 2,
+                    softWrap = true,
+                    textAlign = TextAlign.Center,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -538,9 +572,14 @@ fun <T> SegmentedControl(
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = 44.dp)
                     .clip(trackShape)
                     .background(if (isSelected) colors.foreground else Color.Transparent)
-                    .clickable { onSelect(value) }
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Tab
+                        this.selected = isSelected
+                    }
+                    .clickable(role = Role.Tab) { onSelect(value) }
                     .padding(vertical = 8.dp, horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -550,7 +589,10 @@ fun <T> SegmentedControl(
                     fontFamily = if (monoLabels) JetBrainsMonoFamily else UrbanistFamily,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                     fontSize = if (monoLabels) 11.sp else 12.5.sp,
-                    maxLines = 1,
+                    lineHeight = if (monoLabels) 14.sp else 16.sp,
+                    maxLines = 2,
+                    softWrap = true,
+                    textAlign = TextAlign.Center,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

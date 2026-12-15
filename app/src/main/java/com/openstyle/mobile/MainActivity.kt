@@ -41,6 +41,7 @@ import com.openstyle.mobile.ui.screens.models.ModelsSettingsScreen
 import com.openstyle.mobile.ui.screens.onboarding.OnboardingScreen
 import com.openstyle.mobile.ui.screens.record.LiveRecordingScreen
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
+import com.openstyle.mobile.widget.RecordLaunchContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -315,9 +316,10 @@ class MainActivity : ComponentActivity() {
             pendingSeekMs.longValue = seekExtra
         }
 
-        // Launcher long-press App Shortcuts
-        if (intent.action == ACTION_SHORTCUT_RECORD) {
+        // Launcher long-press App Shortcuts, Home-screen Widget, and Quick Settings Tile
+        if (intent.action == ACTION_SHORTCUT_RECORD || RecordLaunchContract.isAutoStartRecordIntent(intent)) {
             intent.action = Intent.ACTION_MAIN
+            intent.removeExtra(RecordLaunchContract.EXTRA_AUTO_START_RECORDING)
             pendingRecordShortcut.value = true
             return
         }

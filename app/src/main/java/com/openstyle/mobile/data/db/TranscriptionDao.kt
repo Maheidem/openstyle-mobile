@@ -12,11 +12,21 @@ interface TranscriptionDao {
     @Query(
         """
         SELECT * FROM transcriptions
-        WHERE (:query = '' OR title LIKE '%' || :query || '%' OR fullText LIKE '%' || :query || '%')
+        WHERE deletedAt IS NULL
+          AND (:query = '' OR title LIKE '%' || :query || '%' OR fullText LIKE '%' || :query || '%')
         ORDER BY createdAt DESC
         """,
     )
     fun observeAll(query: String = ""): Flow<List<TranscriptionEntity>>
+
+    @Query("SELECT * FROM transcriptions WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+    fun observeTrashed(): Flow<List<TranscriptionEntity>>
+
+    @Query("SELECT * FROM transcriptions WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+    suspend fun getTrashed(): List<TranscriptionEntity>
+
+    @Query("SELECT * FROM transcriptions WHERE deletedAt IS NOT NULL AND deletedAt <= :cutoffMs")
+    suspend fun getExpiredTrashed(cutoffMs: Long): List<TranscriptionEntity>
 
     @Query("SELECT * FROM transcriptions WHERE id = :id LIMIT 1")
     fun observeById(id: String): Flow<TranscriptionEntity?>
@@ -30,7 +40,22 @@ interface TranscriptionDao {
     @Query("SELECT * FROM transcript_segments WHERE transcriptionId = :transcriptionId ORDER BY chunkIndex ASC, id ASC")
     suspend fun getSegments(transcriptionId: String): List<TranscriptSegmentEntity>
 
-    @Query("SELECT * FROM transcriptions WHERE status IN ('queued', 'recording', 'decoding', 'transcribing')")
+    @Query("SELECT * FROM transcript_segments WHERE transcriptionId = :transcriptionId ORDER BY chunkIndex ASC, id ASC")
+    suspend fun getSegmentsOnce(transcriptionId: String): List<TranscriptSegmentEntity>
+
+    @Query("UPDATE transcript_segments SET text = :text, isEdited = :isEdited WHERE id = :segmentId")
+    suspend fun updateSegmentText(segmentId: Long, text: String, isEdited: Boolean = true)
+
+    @Query("UPDATE transcriptions SET fullText = :fullText, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateFullText(id: String, fullText: String, updatedAt: Long)
+
+    @Query("UPDATE transcriptions SET isStarred = :isStarred, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setStarred(id: String, isStarred: Boolean, updatedAt: Long)
+
+    @Query("UPDATE transcriptions SET tagsJson = :tagsJson, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateTags(id: String, tagsJson: String, updatedAt: Long)
+
+    @Query("SELECT * FROM transcriptions WHERE deletedAt IS NULL AND status IN ('queued', 'recording', 'decoding', 'transcribing')")
     suspend fun getInterruptedCandidates(): List<TranscriptionEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -44,6 +69,12 @@ interface TranscriptionDao {
 
     @Query("DELETE FROM transcript_segments WHERE transcriptionId = :transcriptionId")
     suspend fun deleteSegmentsFor(transcriptionId: String)
+
+    @Query("UPDATE transcriptions SET deletedAt = :deletedAt, updatedAt = :deletedAt WHERE id = :id")
+    suspend fun softDelete(id: String, deletedAt: Long)
+
+    @Query("UPDATE transcriptions SET deletedAt = NULL, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun restore(id: String, updatedAt: Long)
 
     @Query("DELETE FROM transcriptions WHERE id = :id")
     suspend fun deleteById(id: String)
