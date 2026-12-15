@@ -44,6 +44,7 @@ Core scope:
   - Keep `android:largeHeap="true"` and strictly manage native handles inside `TranscribeEngine` (`Mutex`, `unloadAsr()` on model switch / idle / before Phase 2 LLM pass).
   - Never hold both a heavyweight ASR model and a local LLM in RAM simultaneously.
 - **Signing, Releases & Distribution**:
+  - **Canonical release flow**: **`APK local (adb / GitHub)` → `Teste fechado - Alpha` → `Produção`** (`Teste interno` stays paused). The owner pre-tests locally via signed APK (`adb install -r` or Obtainium / GitHub Releases) for fast iteration, then ships to **`Teste fechado - Alpha`** for external testers, and promotes to **`Produção`** once validated.
   - **Upload signing**: `keystore.properties` (gitignored) configures the release keystore at `~/.android/keystores/openstyle-upload.jks` (backed up in 1Password). Release builds fall back to debug signing only if `keystore.properties` is absent.
   - **GitHub Releases**: Public repo `Maheidem/openstyle-mobile` distributes Obtainium-compatible signed APKs (`openstyle-mobile-vX.Y.Z-arm64-v8a.apk` + `SHA256SUMS.txt`).
   - **Privacy Policy & Landing Page**: `docs/privacy-policy/index.html` is mirrored to `Maheidem/openstyle-privacy` (`https://maheidem.github.io/openstyle-privacy/`), which also hosts the Play Store FGS review demo videos (`fgs-mic.mp4`, `fgs-sync.mp4`).
