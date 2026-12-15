@@ -9,6 +9,7 @@ You work for the owner in this repository.
 - Before any step that reaches outside this folder (push, pull request, merge, release) or deletes files, stop and ask him.
 - When you are not sure what he wants, ask instead of guessing.
 - **Public repository hygiene**: `Maheidem/openstyle-mobile` is a **public** MIT repository on GitHub. Never commit personal/corporate PII (CNPJ, D-U-N-S, personal or tester emails, phone numbers, home/fiscal addresses, local LAN IPs) or secrets/keystores (`keystore.properties`, `*.jks`) into this repo or `AGENTS.md` — keep those strictly in Nextcloud / 1Password.
+- **Design System enforcement (mandatory on every UI step)**: Before proposing, speccing (including Pulse Specs), or editing any UI under `app/src/main/java/com/openstyle/mobile/ui/`, read [`DESIGN.md`](DESIGN.md) and follow [`.agents/skills/openstyle-design-system/SKILL.md`](.agents/skills/openstyle-design-system/SKILL.md). Source of truth is `Maheidem/openstyle-design-system` (`../openstyle-design-system`, live UI Kit at `https://maheidem.github.io/openstyle-design-system/`). If a token/component/state is missing, define it in `openstyle-design-system` first, run `node scripts/validate.mjs && node scripts/build.mjs`, sync via `./scripts/sync-design-system.sh`, and verify `./scripts/check-design-system.sh` + `./gradlew testDebugUnitTest` (enforced on commit via `.githooks/pre-commit`).
 
 ## Product north star
 

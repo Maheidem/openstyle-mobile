@@ -1,0 +1,37 @@
+{
+  "comment": "Ratchet baseline for legacy violations predating Openstyle Design System v1.0. RULE: Counts may ONLY decrease toward 0, never increase. Any new file or extra occurrence fails check-design-system.sh and DesignSystemConformanceTest.",
+  "rules": {
+    "rawColorHexInScreens": {
+      "maxTotal": 2,
+      "allowedByFile": {
+        "app/src/main/java/com/openstyle/mobile/ui/screens/library/LibraryScreen.kt": 1,
+        "app/src/main/java/com/openstyle/mobile/ui/screens/detail/TranscriptDetailScreen.kt": 1
+      }
+    },
+    "editorialButtonLiveInScreens": {
+      "maxTotal": 3,
+      "allowedByFile": {
+        "app/src/main/java/com/openstyle/mobile/ui/screens/library/LibraryScreen.kt": 1,
+        "app/src/main/java/com/openstyle/mobile/ui/screens/record/LiveRecordingScreen.kt": 1,
+        "app/src/main/java/com/openstyle/mobile/ui/screens/onboarding/OnboardingScreen.kt": 1
+      }
+    },
+    "bibliotecaBackLabel": {
+      "maxTotal": 2,
+      "allowedByFile": {
+        "app/src/main/java/com/openstyle/mobile/ui/screens/detail/TranscriptDetailScreen.kt": 1,
+        "app/src/main/java/com/openstyle/mobile/ui/screens/models/ModelsSettingsScreen.kt": 1
+      }
+    },
+    "starBorderIconMismatch": {
+      "maxTotal": 1,
+      "allowedByFile": {
+        "app/src/main/java/com/openstyle/mobile/ui/screens/library/LibraryScreen.kt": 1
+      }
+    },
+    "animateColorToTransparent": {
+      "maxTotal": 0,
+      "allowedByFile": {}
+    }
+  }
+}
