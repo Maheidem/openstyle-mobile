@@ -8,8 +8,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -122,10 +124,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -304,6 +310,7 @@ fun TranscriptDetailScreen(
     var scrubPointerY by remember { mutableFloatStateOf(0f) }
     var scrubEdgeDepth by remember { mutableFloatStateOf(0f) }
     var viewportHeightPx by remember { mutableFloatStateOf(0f) }
+    var viewportTopInRootPx by remember { mutableFloatStateOf(0f) }
 
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialFirstVisibleItemIndex)
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
@@ -1019,7 +1026,10 @@ fun TranscriptDetailScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .onSizeChanged { viewportHeightPx = it.height.toFloat() },
+                    .onGloballyPositioned { coords ->
+                        viewportHeightPx = coords.size.height.toFloat()
+                        viewportTopInRootPx = coords.positionInRoot().y
+                    },
             ) {
                 LazyColumn(
                     state = listState,
@@ -1276,6 +1286,8 @@ fun TranscriptDetailScreen(
                                 playbackPositionMs = effectivePlaybackPositionMs,
                                 playbackReady = playback.isReady || waveformScrubState.isScrubbing,
                                 isScrubbing = waveformScrubState.isScrubbing,
+                                scrubPointerYInViewport = scrubPointerY.takeIf { waveformScrubState.isScrubbing },
+                                viewportTopInRootPx = viewportTopInRootPx,
                                 activeSegmentIndex = activeSegmentIndex,
                                 isSegmentActive = isActiveSegment,
                                 searchMatches = segMatches,
@@ -2492,6 +2504,8 @@ private fun TimelineTranscriptRow(
     playbackPositionMs: Long,
     playbackReady: Boolean,
     isScrubbing: Boolean,
+    scrubPointerYInViewport: Float?,
+    viewportTopInRootPx: Float,
     activeSegmentIndex: Int,
     isSegmentActive: Boolean,
     searchMatches: List<TranscriptSearchMatch>,
@@ -2579,29 +2593,66 @@ private fun TimelineTranscriptRow(
     }
 
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var rowTopInViewportPx by remember { mutableFloatStateOf(0f) }
+    var rowHeightPx by remember { mutableFloatStateOf(0f) }
 
-    val focusWashColor by animateColorAsState(
-        targetValue = if (isFocused && !isEditing) {
-            colors.accentPassiveBg.copy(alpha = 0.72f)
-        } else {
-            Color.Transparent
-        },
-        animationSpec = tween(durationMillis = 220),
-        label = "timelineFocusWash",
+    // Animate ONLY alpha on accentPassiveBg (never toward Color.Transparent / #00000000) to avoid dark/black fade muddiness
+    val focusWashAlpha by animateFloatAsState(
+        targetValue = if (isFocused && !isEditing) 0.72f else 0f,
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "timelineFocusWashAlpha",
     )
+    val focusWashColor = colors.accentPassiveBg.copy(alpha = focusWashAlpha)
 
     val timestampText = formatDurationMs(segment.startMs)
     val timestampHighlighted = isSegmentActive || activeSearchMatch != null || isEditing
+    val timestampColor by animateColorAsState(
+        targetValue = if (timestampHighlighted) colors.accentPassiveInk else colors.mutedForeground,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "timelineTimestampColor",
+    )
     val activeRowShape = RoundedCornerShape(14.dp)
     val animatedRailWidth by animateDpAsState(
-        targetValue = if (isScrubbing) 36.dp else 28.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isScrubbing) 56.dp else 28.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
         label = "waveformRailWidth",
+    )
+    val localScrubFocusY = scrubPointerYInViewport?.let { it - rowTopInViewportPx }
+    val density = LocalDensity.current
+    val textFalloffRadiusPx = remember(density) { with(density) { 220.dp.toPx() } }
+    val distanceFromFocusPx = when {
+        localScrubFocusY == null -> 0f
+        localScrubFocusY < 0f -> -localScrubFocusY
+        localScrubFocusY > rowHeightPx -> localScrubFocusY - rowHeightPx
+        else -> 0f
+    }
+    val targetTextVisual = WaveformScrubPhysics.computeTextFocusVisual(
+        isScrubbing = isScrubbing && !isEditing,
+        isSegmentActive = isSegmentActive,
+        distanceFromFocusPx = distanceFromFocusPx,
+        falloffRadiusPx = textFalloffRadiusPx,
+    )
+    val textFocusScale by animateFloatAsState(
+        targetValue = targetTextVisual.scale,
+        animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
+        label = "timelineTextFocusScale",
+    )
+    val textFocusAlpha by animateFloatAsState(
+        targetValue = targetTextVisual.alpha,
+        animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
+        label = "timelineTextFocusAlpha",
     )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                rowTopInViewportPx = coords.positionInRoot().y - viewportTopInRootPx
+                rowHeightPx = coords.size.height.toFloat()
+            }
             .padding(start = 6.dp, end = 20.dp)
             .height(IntrinsicSize.Min)
             .clip(activeRowShape)
@@ -2632,6 +2683,7 @@ private fun TimelineTranscriptRow(
                 isPastSegment = isPastSegment,
                 railWidth = animatedRailWidth,
                 isScrubbing = isScrubbing,
+                localScrubFocusY = localScrubFocusY,
             )
         }
 
@@ -2648,6 +2700,12 @@ private fun TimelineTranscriptRow(
         } else {
             Modifier
                 .weight(1f)
+                .graphicsLayer {
+                    scaleX = textFocusScale
+                    scaleY = textFocusScale
+                    alpha = textFocusAlpha
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                }
                 .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 12.dp)
         }
 
@@ -2667,7 +2725,7 @@ private fun TimelineTranscriptRow(
                     lineHeight = 16.sp,
                     maxLines = 1,
                     softWrap = false,
-                    color = if (timestampHighlighted) colors.accentPassiveInk else colors.mutedForeground,
+                    color = timestampColor,
                 )
                 if (segment.isEdited) {
                     Box(

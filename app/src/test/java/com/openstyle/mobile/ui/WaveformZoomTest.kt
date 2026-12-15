@@ -1,6 +1,8 @@
 package com.openstyle.mobile.ui
 
 import com.openstyle.mobile.audio.WaveformEnvelope
+import com.openstyle.mobile.ui.components.TextFocusVisual
+import com.openstyle.mobile.ui.components.WaveformScrubPhysics
 import com.openstyle.mobile.ui.components.extractMicroscopeWindow
 import com.openstyle.mobile.ui.components.fisheyeWeight
 import com.openstyle.mobile.ui.components.formatMicroscopeTimeMs
@@ -78,5 +80,47 @@ class WaveformZoomTest {
         assertEquals("00:11.4", formatMicroscopeTimeMs(11_450L))
         assertEquals("14:22.8", formatMicroscopeTimeMs(862_810L))
         assertEquals("1:05:03.2", formatMicroscopeTimeMs(3_903_250L))
+    }
+
+    @Test
+    fun computeTextFocusVisualAppliesMagnifierRulerDepthAndRestoresAtRest() {
+        // At rest -> untouched 1.0x / 1.0 alpha regardless of active flag or distance
+        assertEquals(
+            TextFocusVisual.RESTING,
+            WaveformScrubPhysics.computeTextFocusVisual(
+                isScrubbing = false,
+                isSegmentActive = false,
+                distanceFromFocusPx = 500f,
+                falloffRadiusPx = 600f,
+            ),
+        )
+
+        // Active focused segment while scrubbing -> 1.03x / 1.0 alpha
+        val focused = WaveformScrubPhysics.computeTextFocusVisual(
+            isScrubbing = true,
+            isSegmentActive = true,
+            distanceFromFocusPx = 0f,
+            falloffRadiusPx = 600f,
+        )
+        assertEquals(1.03f, focused.scale, 1e-5f)
+        assertEquals(1f, focused.alpha, 1e-5f)
+
+        // Neighbor right near seam vs far away -> smooth progressive falloff toward 0.92x / 0.38 alpha
+        val nearNeighbor = WaveformScrubPhysics.computeTextFocusVisual(
+            isScrubbing = true,
+            isSegmentActive = false,
+            distanceFromFocusPx = 60f,
+            falloffRadiusPx = 600f,
+        )
+        val farNeighbor = WaveformScrubPhysics.computeTextFocusVisual(
+            isScrubbing = true,
+            isSegmentActive = false,
+            distanceFromFocusPx = 700f,
+            falloffRadiusPx = 600f,
+        )
+        assertTrue(nearNeighbor.scale > farNeighbor.scale && nearNeighbor.scale < focused.scale)
+        assertTrue(nearNeighbor.alpha > farNeighbor.alpha && nearNeighbor.alpha < focused.alpha)
+        assertEquals(0.92f, farNeighbor.scale, 1e-5f)
+        assertEquals(0.38f, farNeighbor.alpha, 1e-5f)
     }
 }

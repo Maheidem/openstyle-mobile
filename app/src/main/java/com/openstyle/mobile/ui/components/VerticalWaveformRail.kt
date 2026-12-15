@@ -1,20 +1,25 @@
 package com.openstyle.mobile.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
@@ -32,9 +37,9 @@ internal val PLAYHEAD_HEIGHT_DP = 2.dp
 internal val PLAYHEAD_WIDTH_DP = 26.dp
 internal val EDGE_HAIRLINE_UNPLAYED_DP = 1.5.dp
 internal val EDGE_HAIRLINE_PLAYED_DP = 2.dp
-internal val FISHEYE_RADIUS_DP = 44.dp
-internal const val FISHEYE_MAX_WIDTH_BOOST = 0.55f
-internal const val FISHEYE_MAX_THICKNESS_BOOST = 0.45f
+internal val FISHEYE_RADIUS_DP = 68.dp
+internal const val FISHEYE_MAX_WIDTH_BOOST = 1.35f
+internal const val FISHEYE_MAX_THICKNESS_BOOST = 0.60f
 
 /**
  * Smooth Gaussian magnification weight in `0f..1f` for a vertical waveform bar centered at [barY]
@@ -160,15 +165,35 @@ fun SegmentWaveformRail(
     modifier: Modifier = Modifier,
     railWidth: Dp = 32.dp,
     isScrubbing: Boolean = false,
+    localScrubFocusY: Float? = null,
 ) {
     val colors = OpenstyleTheme.colors
     val barPath = remember { Path() }
     val needlePath = remember { Path() }
+
+    // Animate lens strictly on scrub engage/release (never on segment boundary switch) so
+    // the fisheye flows continuously across adjacent segments without popping or teleporting.
     val lensProgress by animateFloatAsState(
-        targetValue = if (isScrubbing && isSegmentActive && isPlaybackReady) 1f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isScrubbing && isPlaybackReady) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
         label = "waveformFisheyeLens",
     )
+
+    // Smooth crossfade for bar colors across active / past / future transitions (eliminates 1-frame flash)
+    val activeBlend by animateFloatAsState(
+        targetValue = if (isSegmentActive) 1f else 0f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "waveformActiveBlend",
+    )
+
+    // Remember the last scrub focus coordinate so releasing the finger deflates the lens in place
+    var lastFocusY by remember { mutableFloatStateOf(0f) }
+    if (localScrubFocusY != null) {
+        lastFocusY = localScrubFocusY
+    }
 
     Canvas(
         modifier = modifier
@@ -181,10 +206,17 @@ fun SegmentWaveformRail(
         val playedHairlinePx = EDGE_HAIRLINE_PLAYED_DP.toPx()
         val progressFraction = if (isSegmentActive && isPlaybackReady) {
             progressFractionForPosition(playbackPositionMs, segmentStartMs, segmentEndMs)
+        } else if (isPastSegment) {
+            1f
         } else {
             0f
         }
         val playheadY = size.height * progressFraction
+        val effectiveFocusY = when {
+            localScrubFocusY != null -> localScrubFocusY
+            isScrubbing -> playheadY
+            else -> lastFocusY
+        }
 
         // 1. Base vertical edge hairline along x = 0
         drawLine(
@@ -217,13 +249,13 @@ fun SegmentWaveformRail(
             }
         }
 
-        // 3. Constant-pitch one-sided waveform bars (with Gaussian fisheye magnification while scrubbing)
+        // 3. Constant-pitch one-sided waveform bars (continuous cross-segment Gaussian fisheye + smooth color blend)
         if (peaks.isNotEmpty()) {
             val barPitchPx = BAR_PITCH_DP.toPx()
             val barHeightPx = BAR_HEIGHT_DP.toPx()
             val minBarWidthPx = MIN_BAR_WIDTH_DP.toPx()
             val maxBarWidthPx = MAX_BAR_WIDTH_DP.toPx().coerceAtMost(size.width)
-            val lensMaxWidthPx = (size.width - 3.dp.toPx()).coerceAtLeast(maxBarWidthPx)
+            val lensMaxWidthPx = (size.width - 5.dp.toPx()).coerceAtLeast(maxBarWidthPx)
             val fisheyeRadiusPx = FISHEYE_RADIUS_DP.toPx()
             val barCount = max(1, (size.height / barPitchPx).toInt())
             val sampled = resampleForBarCount(peaks, barCount)
@@ -238,12 +270,15 @@ fun SegmentWaveformRail(
             val activeUnplayedColor = colors.accentPassiveInk.copy(alpha = 0.35f)
             val futureColor = colors.border
 
+            val blendedPlayedColor = lerp(pastPlayedColor, activePlayedColor, activeBlend)
+            val blendedUnplayedColor = lerp(futureColor, activeUnplayedColor, activeBlend)
+
             for (i in 0 until sampled.size) {
                 val baseTop = startY + i * barPitchPx
                 if (baseTop >= size.height) break
                 val baseCenterY = (baseTop + (baseTop + barHeightPx).coerceAtMost(size.height)) / 2f
                 val lensW = if (lensProgress > 0.01f) {
-                    fisheyeWeight(baseCenterY, playheadY, fisheyeRadiusPx) * lensProgress
+                    fisheyeWeight(baseCenterY, effectiveFocusY, fisheyeRadiusPx) * lensProgress
                 } else {
                     0f
                 }
@@ -257,14 +292,16 @@ fun SegmentWaveformRail(
                 val barFrac = (baseCenterY / size.height).coerceIn(0f, 1f)
                 val barTimeMs = segmentStartMs + (durationMs * barFrac).toLong()
 
-                val baseColor = when {
-                    isSegmentActive && isPlaybackReady && barTimeMs <= playbackPositionMs -> activePlayedColor
-                    isPastSegment -> pastPlayedColor
-                    isSegmentActive -> activeUnplayedColor
-                    else -> futureColor
+                val isPlayedBar = when {
+                    isPastSegment -> true
+                    isSegmentActive && isPlaybackReady -> barTimeMs <= playbackPositionMs
+                    else -> false
                 }
-                val barColor = if (lensW > 0.05f && isSegmentActive && barTimeMs > playbackPositionMs) {
-                    activePlayedColor.copy(alpha = (0.35f + 0.30f * lensW).coerceIn(0.35f, 0.72f))
+                val baseColor = if (isPlayedBar) blendedPlayedColor else blendedUnplayedColor
+                val barColor = if (lensW > 0.04f && !isPlayedBar) {
+                    lerp(baseColor, activePlayedColor.copy(alpha = 0.72f), (lensW * 0.65f).coerceIn(0f, 1f))
+                } else if (lensW > 0.04f && isPlayedBar && !isSegmentActive) {
+                    lerp(baseColor, activePlayedColor, (lensW * 0.65f).coerceIn(0f, 1f))
                 } else {
                     baseColor
                 }
@@ -294,10 +331,10 @@ fun SegmentWaveformRail(
 
         // 4. Crisp horizontal playhead needle (+ circular focal tip while scrubbing)
         if (isSegmentActive && isPlaybackReady) {
-            val needleHeightPx = PLAYHEAD_HEIGHT_DP.toPx() + 0.6.dp.toPx() * lensProgress
-            val dotRadiusPx = 3.5.dp.toPx() * lensProgress
+            val needleHeightPx = PLAYHEAD_HEIGHT_DP.toPx() + 0.8.dp.toPx() * lensProgress
+            val dotRadiusPx = 4.5.dp.toPx() * lensProgress
             val baseNeedleW = PLAYHEAD_WIDTH_DP.toPx().coerceAtMost(size.width)
-            val expandedNeedleW = (size.width - dotRadiusPx - 1.dp.toPx()).coerceAtLeast(baseNeedleW)
+            val expandedNeedleW = (size.width - dotRadiusPx - 1.5.dp.toPx()).coerceAtLeast(baseNeedleW)
             val needleWidthPx = baseNeedleW + (expandedNeedleW - baseNeedleW) * lensProgress
             val halfH = needleHeightPx / 2f
             val clampedCenterY = playheadY.coerceIn(halfH, (size.height - halfH).coerceAtLeast(halfH))

@@ -44,6 +44,19 @@ data class WaveformScrubState(
 )
 
 /**
+ * GPU-friendly scale & alpha visual state for an iOS-style magnifier ruler effect
+ * on each transcript paragraph while scrubbing the vertical waveform.
+ */
+data class TextFocusVisual(
+    val scale: Float,
+    val alpha: Float,
+) {
+    companion object {
+        val RESTING = TextFocusVisual(scale = 1f, alpha = 1f)
+    }
+}
+
+/**
  * Pure, deterministic physics and coordinate-mapping helpers for vertical waveform scrubbing
  * and progressive edge auto-scroll (`1× → 2× → 4×`).
  */
@@ -184,5 +197,29 @@ object WaveformScrubPhysics {
         val ts = formatDurationMs(timeMs.coerceAtLeast(0L))
         val safeMult = speedMultiplier.coerceAtLeast(1)
         return "$ts · ${safeMult}×"
+    }
+
+    /**
+     * Computes target GPU scale & alpha for a transcript row during active waveform scrubbing
+     * (Apple Music Lyrics / iOS magnifier ruler depth effect with zero layout reflow):
+     * - At rest (`!isScrubbing`): `(1.00f, 1.00f)`.
+     * - Active focused segment: `(1.03f, 1.00f)`.
+     * - Non-active segments: smoothstep falloff by vertical [distanceFromFocusPx] from the
+     *   scrub pointer toward `(0.92f, 0.38f)`.
+     */
+    fun computeTextFocusVisual(
+        isScrubbing: Boolean,
+        isSegmentActive: Boolean,
+        distanceFromFocusPx: Float,
+        falloffRadiusPx: Float,
+    ): TextFocusVisual {
+        if (!isScrubbing) return TextFocusVisual.RESTING
+        if (isSegmentActive) return TextFocusVisual(scale = 1.03f, alpha = 1f)
+        val safeRadius = falloffRadiusPx.coerceAtLeast(1f)
+        val norm = (distanceFromFocusPx.coerceAtLeast(0f) / safeRadius).coerceIn(0f, 1f)
+        val smooth = norm * norm * (3f - 2f * norm)
+        val scale = 0.975f + (0.92f - 0.975f) * smooth
+        val alpha = 0.68f + (0.38f - 0.68f) * smooth
+        return TextFocusVisual(scale = scale, alpha = alpha)
     }
 }

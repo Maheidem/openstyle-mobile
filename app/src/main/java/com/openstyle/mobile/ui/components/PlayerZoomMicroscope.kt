@@ -192,7 +192,7 @@ fun PlayerZoomMicroscope(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(36.dp),
+                .height(48.dp),
         ) {
             if (size.width <= 0f || size.height <= 0f || samples.isEmpty()) return@Canvas
 
@@ -223,7 +223,7 @@ fun PlayerZoomMicroscope(
             // High-resolution horizontal waveform bars
             val count = samples.size
             val slotW = size.width / count.toFloat()
-            val barW = min(slotW * 0.58f, 3.dp.toPx()).coerceAtLeast(1.5.dp.toPx())
+            val barW = min(slotW * 0.60f, 3.5.dp.toPx()).coerceAtLeast(1.5.dp.toPx())
             val corner = CornerRadius(barW / 2f, barW / 2f)
 
             for (i in 0 until count) {
@@ -252,8 +252,8 @@ fun PlayerZoomMicroscope(
             }
 
             // Fixed crisp center playhead needle with top/bottom circular caps
-            val needleStroke = 2.dp.toPx()
-            val capRadius = 2.8.dp.toPx()
+            val needleStroke = 2.2.dp.toPx()
+            val capRadius = 3.2.dp.toPx()
             drawLine(
                 color = colors.accentPassiveInk,
                 start = Offset(centerX, capRadius),
