@@ -12,6 +12,7 @@ import com.openstyle.mobile.OpenstyleApp
 import com.openstyle.mobile.asr.WordTimestamp
 import com.openstyle.mobile.audio.LivePartialDraft
 import com.openstyle.mobile.audio.PlaybackState
+import com.openstyle.mobile.audio.WaveformEnvelope
 import com.openstyle.mobile.data.db.TranscriptionSource
 import com.openstyle.mobile.data.db.TranscriptionStatus
 import com.openstyle.mobile.data.prefs.ThemeMode
@@ -188,6 +189,28 @@ class OpenstyleMacV33VisualScreenshotTest {
             endMs = 18_400L,
             text = "E enquanto eu continuo falando sem parar, este rascunho em itálico já vai antecipando",
         )
+        val previewLiveWaveformBars = listOf(
+            0.12f, 0.14f, 0.13f, 0.22f, 0.34f, 0.28f, 0.15f, 0.13f,
+            0.26f, 0.48f, 0.62f, 0.55f, 0.38f, 0.20f, 0.14f, 0.30f,
+            0.52f, 0.74f, 0.68f, 0.45f, 0.25f, 0.15f, 0.36f, 0.58f,
+            0.82f, 0.70f, 0.46f, 0.32f, 0.18f, 0.42f, 0.66f, 0.78f,
+            0.60f, 0.88f, 0.94f, 0.72f,
+        )
+        val previewDetailEnvelope = WaveformEnvelope(
+            bucketMs = 250,
+            durationMs = 180_000L,
+            peaks = FloatArray(720) { i ->
+                val phase = i * 0.37
+                val phraseGate = if ((i % 23) in 20..22) 0.08f else 1f
+                val wave = (
+                    0.46 +
+                        0.28 * kotlin.math.sin(phase) +
+                        0.18 * kotlin.math.cos(phase * 2.3 + 0.7) +
+                        0.10 * kotlin.math.sin(phase * 4.7)
+                    ).toFloat()
+                (wave * phraseGate).coerceIn(0.06f, 0.96f)
+            },
+        )
 
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             capture(scenario, "screen_library_light.png", ThemeMode.LIGHT) {
@@ -215,6 +238,8 @@ class OpenstyleMacV33VisualScreenshotTest {
                     container = container,
                     transcriptionId = liveId,
                     previewPartialDraft = previewPartial,
+                    previewElapsedMs = 18_400L,
+                    previewWaveformBars = previewLiveWaveformBars,
                     onFinishedNavigateToDetail = {},
                 )
             }
@@ -224,6 +249,8 @@ class OpenstyleMacV33VisualScreenshotTest {
                     container = container,
                     transcriptionId = liveId,
                     previewPartialDraft = previewPartial,
+                    previewElapsedMs = 18_400L,
+                    previewWaveformBars = previewLiveWaveformBars,
                     onFinishedNavigateToDetail = {},
                 )
             }
@@ -236,6 +263,7 @@ class OpenstyleMacV33VisualScreenshotTest {
                     initialSegments = detailSegments,
                     initialAutoFollowEnabled = true,
                     previewPlaybackState = activeWordPlayback,
+                    previewWaveformEnvelope = previewDetailEnvelope,
                     onBack = {},
                 )
             }
@@ -249,6 +277,7 @@ class OpenstyleMacV33VisualScreenshotTest {
                     initialAutoFollowEnabled = false,
                     initialFirstVisibleItemIndex = 5,
                     previewPlaybackState = activeWordPlayback,
+                    previewWaveformEnvelope = previewDetailEnvelope,
                     onBack = {},
                 )
             }
@@ -263,6 +292,7 @@ class OpenstyleMacV33VisualScreenshotTest {
                     initialAutoFollowEnabled = false,
                     initialFirstVisibleItemIndex = 4,
                     previewPlaybackState = activeWordPlayback,
+                    previewWaveformEnvelope = previewDetailEnvelope,
                     onBack = {},
                 )
             }
@@ -275,6 +305,7 @@ class OpenstyleMacV33VisualScreenshotTest {
                     initialSegments = detailSegments,
                     initialAutoFollowEnabled = false,
                     previewPlaybackState = activeWordPlayback,
+                    previewWaveformEnvelope = previewDetailEnvelope,
                     onBack = {},
                 )
             }

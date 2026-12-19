@@ -211,6 +211,7 @@ fun TranscriptDetailScreen(
     initialAutoFollowEnabled: Boolean = true,
     initialFirstVisibleItemIndex: Int = 0,
     previewPlaybackState: PlaybackState? = null,
+    previewWaveformEnvelope: WaveformEnvelope? = null,
     onBack: () -> Unit,
     onDeleted: (String) -> Unit = { onBack() },
 ) {
@@ -271,8 +272,11 @@ fun TranscriptDetailScreen(
         }
     }
 
-    var waveformEnvelope by remember(entity?.audioPath) { mutableStateOf(WaveformEnvelope.EMPTY) }
-    LaunchedEffect(entity?.audioPath, entity?.updatedAt) {
+    var waveformEnvelope by remember(entity?.audioPath, previewWaveformEnvelope) {
+        mutableStateOf(previewWaveformEnvelope ?: WaveformEnvelope.EMPTY)
+    }
+    LaunchedEffect(entity?.audioPath, entity?.updatedAt, previewWaveformEnvelope) {
+        if (previewWaveformEnvelope != null) return@LaunchedEffect
         val path = entity?.audioPath
         waveformEnvelope = if (
             path.isNullOrBlank() ||

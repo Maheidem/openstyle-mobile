@@ -1,47 +1,50 @@
 # Openstyle Mobile (Android)
 
+[![Google Play](https://img.shields.io/badge/Google_Play-v1.2.0-111317?logo=google-play&logoColor=white)](https://play.google.com/store/apps/details?id=com.openstyle.mobile)
+[![GitHub Release](https://img.shields.io/github/v/release/Maheidem/openstyle-mobile?color=2563EB&label=APK%20Release)](https://github.com/Maheidem/openstyle-mobile/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-64748B)](LICENSE)
+
 **Quality-first, 100% local Android audio transcriber** built with Kotlin, Jetpack Compose, and [`transcribe.cpp`](https://github.com/transcribe-cpp/transcribe.cpp) (GGML/GGUF).
 
 No cloud servers. No account or login. No telemetry. Every word is transcribed directly on your Android device — even in airplane mode.
 
-Companion project to [Openstyle Desktop (macOS)](https://github.com/Maheidem/openstyle).
+Companion project to [Openstyle Desktop (macOS)](https://github.com/Maheidem/openstyle) and [Openstyle Design System](https://maheidem.github.io/openstyle-design-system/).
 
 ---
 
-## Install (v1.0.0)
+## Install (v1.2.0)
 
-### Option 1 — Direct Signed APK (Available Now · `arm64-v8a`, Android 10+)
+### Option 1 — Google Play Store (Recommended)
 
-Download `openstyle-mobile-v1.0.0-arm64-v8a.apk` from [**GitHub Releases**](https://github.com/Maheidem/openstyle-mobile/releases/latest) (SHA-256 checksum included in `SHA256SUMS.txt`).
+Openstyle Mobile is available worldwide on Google Play (`com.openstyle.mobile`):
+
+- **Google Play Store:** https://play.google.com/store/apps/details?id=com.openstyle.mobile
+- *(Optional)* Early beta builds via Closed Testing Alpha: https://play.google.com/apps/testing/com.openstyle.mobile
+
+### Option 2 — Direct Signed APK (`arm64-v8a`, Android 10+)
+
+Download `openstyle-mobile-v1.2.0-arm64-v8a.apk` from [**GitHub Releases**](https://github.com/Maheidem/openstyle-mobile/releases/latest) (SHA-256 checksum included in `SHA256SUMS.txt`).
 
 - **Auto-updates via [Obtainium](https://github.com/ImranR98/Obtainium):** add `https://github.com/Maheidem/openstyle-mobile` as a GitHub source.
 - **Hardware requirements:** Android 10+ (`minSdk 29`), 64-bit ARM (`arm64-v8a`), 6–12 GB RAM recommended (8+ GB for Cohere Transcribe 2.0 Full 2.1B; 6–8 GB devices can also run Nano or Q4).
 
-### Option 2 — Google Play Store (Early Access)
-
-Openstyle Mobile is approved on Google Play (`com.openstyle.mobile`) and currently completing Google's mandatory 14-day closed testing window before opening public Production search:
-
-1. Join the public testers group (1-click join): [`openstyle-testers@googlegroups.com`](https://groups.google.com/g/openstyle-testers)
-2. Opt in on Google Play:
-   - **Web:** https://play.google.com/apps/testing/com.openstyle.mobile
-   - **Android Play Store:** https://play.google.com/store/apps/details?id=com.openstyle.mobile
-
-> **Channel note:** Direct GitHub APKs are signed with the developer release key, while Google Play installs use Google Play App Signing. Switching between GitHub APK and Play Store later requires a one-time reinstall.
+> **Channel note:** Direct GitHub APKs are signed with the developer upload key, while Google Play installs use Google Play App Signing. Switching between GitHub APK and Play Store requires a one-time reinstall.
 
 ---
 
 ## Highlights
 
-- **Live Transcription (*as it happens*)**: Tap Record and watch punctuated text appear incrementally after each natural pause. Survives screen-off via `ForegroundService` (`microphone` + `dataSync`) and `PARTIAL_WAKE_LOCK`.
+- **Live Transcription (*as it happens*)**: Tap Record and watch punctuated text appear incrementally on a distraction-free stage with a continuous live waveform and soft italic draft highlight. Survives screen-off via `ForegroundService` (`microphone` + `dataSync`) and `PARTIAL_WAKE_LOCK`, plus a Home Screen **Record Widget** and **Quick Settings Tile**.
 - **Share from WhatsApp / Telegram / Voice Recorder**: Share `.opus`, `.ogg`, `.m4a`, `.mp3`, `.wav`, `.flac`, or `.aac` files directly to Openstyle via Android Share Sheet (`ACTION_SEND`). Decoded natively with Android `MediaExtractor` + `MediaCodec` + stateful anti-aliased resampler (zero FFmpeg bloat).
-- **10 ms Word-Synced Audio Player**: Tap any word in the transcript to seek playback to its exact millisecond timestamp, with sticky auto-follow and in-transcript search — powered by **Cohere Transcribe 2.0**'s native CTC + boundary heads (no separate forced aligner).
+- **Editorial Waveform Timeline & 10 ms Word Sync**: Flush-left vertical waveform rail with fisheye magnification lens, accelerated edge scrubbing, ±6 s player microscope, and an iOS-style text magnifier ruler. Tap any word to seek to its exact millisecond timestamp — powered by **Cohere Transcribe 2.0**'s native CTC + boundary heads.
+- **Inline Editing, Favorites & 30-Day Trash**: Long-press any segment to edit in place under a Single Focus layout (pauses playback and dims surrounding rows), star important recordings, and restore soft-deleted items from the Trash sheet within 30 days.
 - **Heavyweight Local Models (Downloaded On-Demand)**:
   - **Cohere Transcribe 2.0 Full (2.1B)** — `Q8_0` (default) & `Q4_K_M`
   - **Cohere Transcribe 2.0 Nano** — `Q8_0` (fast / lighter RAM footprint)
   - **Silero VAD v6.2** — automatic pre-ASR speech gating (`voicedMs >= 60 ms`)
   - Supports **Portuguese (PT-BR)**, **English**, `auto` language detection, and 12+ additional languages, plus **Clean** / **Verbatim** transcript style.
 - **Export & Share**: Copy text, export Markdown (`.md`) or SubRip subtitles (`.srt`) with millisecond accuracy.
-- **Openstyle Editorial Design**: Warm Paper / Dark Ink palette with bundled OFL typography (`Instrument Serif`, `DM Sans`, `JetBrains Mono`).
+- **Openstyle Design System v1.0**: Unified Light & Dark Editorial UI (`Urbanist`, `DM Sans`, `JetBrains Mono`), WCAG AA contrast, and zero-ratchet token conformance with [`Maheidem/openstyle-design-system`](https://github.com/Maheidem/openstyle-design-system).
 
 ---
 

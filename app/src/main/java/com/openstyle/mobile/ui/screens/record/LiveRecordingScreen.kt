@@ -75,6 +75,8 @@ fun LiveRecordingScreen(
     container: AppContainer,
     transcriptionId: String,
     previewPartialDraft: LivePartialDraft? = null,
+    previewElapsedMs: Long? = null,
+    previewWaveformBars: List<Float>? = null,
     onKeepInBackground: () -> Unit = {},
     onFinishedNavigateToDetail: (String) -> Unit,
 ) {
@@ -231,8 +233,13 @@ fun LiveRecordingScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val displayElapsedMs = if (liveState.elapsedMs > 0L) {
+                        liveState.elapsedMs
+                    } else {
+                        previewElapsedMs ?: 0L
+                    }
                     Text(
-                        text = formatDurationMs(liveState.elapsedMs),
+                        text = formatDurationMs(displayElapsedMs),
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 40.sp,
@@ -264,7 +271,7 @@ fun LiveRecordingScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Fluid continuous live waveform: muted history -> Blue Fence active speech -> Coral live tip
-                val bars = liveState.waveformBars
+                val bars = previewWaveformBars ?: liveState.waveformBars
                 val tipStart = (bars.size - 3).coerceAtLeast(0)
                 Row(
                     modifier = Modifier

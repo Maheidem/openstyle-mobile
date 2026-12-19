@@ -71,7 +71,7 @@ Core scope:
 
 ## Current status & next step
 
-- **Status**: **v1.2.0 (`versionCode = 8`, API 36, 16 KB) submitted to Google Play Production & Closed Testing Alpha and published on GitHub Releases (2026-12-16)**:
+- **Status**: **v1.2.0 (`versionCode = 8`, API 36, 16 KB) LIVE on Google Play Store (Production worldwide + Closed Testing Alpha) & GitHub Releases (2026-12-19)**:
   - **History**: Phases 0–4 verified on `SM-S938B` and mid-range `SM-X610`; v0.4.0 guided onboarding + friendly model families, live recording v2 + sticky auto-follow player, in-transcript search + SRT export, Mac-style reskin v3.3, FGS stop-notification fix (`74d9e7c`), v1.0.0 release prep (`ef6fc92`), v1.0.1 Library multi-select (`028dcd7` / `81d88fd`), v1.1.0 UX parity P0 bundle (`36abb99`), and **v1.2.0 Openstyle Design System v1.0 + Editorial Waveform Timeline** (`dfe89ea`..`e89784d`).
   - **v1.2.0 highlights**:
     - **Shared Design System enforcement (`Maheidem/openstyle-design-system`)**: W3C DTCG tokens synced via `./scripts/sync-design-system.sh`, verified by `./scripts/check-design-system.sh` + `DesignSystemConformanceTest` + `.githooks/pre-commit`, with `design-system.baseline.json` locked at **`0`** across all 5 ratchet rules.
@@ -83,8 +83,8 @@ Core scope:
     - **Star, tags & library filter** (Room `MIGRATION_3_4` `isStarred`, `tagsJson`): dependency-free `TagCodec`, non-destructive `LibraryFilter`, **Favoritos** filter chip in `LibraryScreen`, star toggle in `TranscriptDetailScreen` (`#tags` UI hidden non-destructively in v1.2.0 pending Folders/Collections).
     - **Record widget + Quick Settings tile**: `RecordWidgetProvider` (2×1 Editorial widget) and `RecordQuickTileService` sharing `RecordLaunchContract` to open `MainActivity` → `LiveRecordingScreen` + FGS notification with zero new `<uses-permission>` entries.
     - **Accessibility & dynamic-type pass**: PT-BR `AccessibilityLabels` for TalkBack semantics/roles/48dp touch targets, de-crowded `TranscriptDetailScreen` top bar (`Mais ações` overflow menu), `heightIn(min)` + proportional `sp` lineHeights verified up to `font_scale = 2.0`.
-  - **Distribution (2026-12-16)**:
-    - **Google Play Store (`com.openstyle.mobile`)**: Developer account verified as **Organization**. **`8 (1.2.0)`** is submitted and under active review on both **Production** (worldwide, 178 countries) and **`Teste fechado - Alpha`** (0 errors, pt-BR release notes, native debug symbols, 16 KB aligned). `Teste interno` remains paused.
-    - **GitHub**: Public MIT repo `github.com/Maheidem/openstyle-mobile` with signed Obtainium-compatible APK releases (`v1.0.0`, `v1.0.1`, `v1.1.0`, and `v1.2.0`).
+  - **Distribution (2026-12-19)**:
+    - **Google Play Store (`com.openstyle.mobile`)**: Developer account verified as **Organization**. **`8 (1.2.0)`** is **published and live** worldwide (178 countries) on **Production** (`https://play.google.com/store/apps/details?id=com.openstyle.mobile`) and **`Teste fechado - Alpha`** (0 errors, pt-BR release notes, native debug symbols, 16 KB aligned), with v1.2.0 store listing screenshots refreshed. `Teste interno` remains paused.
+    - **GitHub**: Public MIT repo `github.com/Maheidem/openstyle-mobile` with signed Obtainium-compatible APK releases (`v1.0.0`, `v1.0.1`, `v1.1.0`, and `v1.2.0`) and refreshed `README.md` + `docs/screenshots/`.
   - **Tests**: 76/76 JVM unit tests passing (including `DesignSystemConformanceTest`, `AccessibilitySemanticsTest`, `OpenstyleMacV33VisualScreenshotTest`, and `WaveformZoomTest`) + live on-device verification on `SM_G985F` & `SM-S938B`.
-- **Next step**: Monitor Google Play review of `8 (1.2.0)` (Production + Alpha); optionally refresh `store_assets/screenshots/` for v1.2.0 and tackle **Phase 5** (sequential local LLM cleanup/summary via LiteRT-LM / Gemma 4 E2B) when ready.
+- **Next step**: Tackle **Phase 5** (sequential local LLM cleanup/summary via LiteRT-LM / Gemma 4 E2B) or **Folders/Collections** organization when ready.
