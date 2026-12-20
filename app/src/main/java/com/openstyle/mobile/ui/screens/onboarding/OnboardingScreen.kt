@@ -78,9 +78,9 @@ import com.openstyle.mobile.model.ModelCatalog
 import com.openstyle.mobile.model.ModelDownloader
 import com.openstyle.mobile.model.ModelFamily
 import com.openstyle.mobile.model.ModelInstallState
+import com.openstyle.mobile.service.TranscriptionService
 import com.openstyle.mobile.ui.components.CoralStopSquare
 import com.openstyle.mobile.ui.components.EditorialButton
-import com.openstyle.mobile.ui.components.CoralStopSquare
 import com.openstyle.mobile.ui.components.EditorialButtonStyle
 import com.openstyle.mobile.ui.components.EditorialCard
 import com.openstyle.mobile.ui.components.EditorialProgressBar
@@ -354,7 +354,7 @@ fun OnboardingScreen(
                     OnboardingDownloadFooter(
                         spec = activeDownloadEntry.first,
                         state = activeDownloadEntry.second,
-                        onRetry = { container.modelDownloader.startDownload(activeDownloadEntry.first.id) },
+                        onRetry = { TranscriptionService.startModelDownload(context, activeDownloadEntry.first.id) },
                     )
                 }
 
@@ -471,9 +471,9 @@ fun OnboardingScreen(
                                         scope.launch { container.preferences.setActiveModelId(selectedSpec.id) }
                                         if (needsDownload) {
                                             if (!container.modelDownloader.isInstalled(ModelCatalog.ID_SILERO_VAD)) {
-                                                container.modelDownloader.startDownload(ModelCatalog.ID_SILERO_VAD)
+                                                TranscriptionService.startModelDownload(context, ModelCatalog.ID_SILERO_VAD)
                                             }
-                                            container.modelDownloader.startDownload(selectedSpec.id)
+                                            TranscriptionService.startModelDownload(context, selectedSpec.id)
                                         }
                                         currentStep = OnboardingStep.PERMISSIONS
                                     },

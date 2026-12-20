@@ -24,6 +24,8 @@ import com.openstyle.mobile.asr.ChunkedTranscriber
 import com.openstyle.mobile.audio.AudioDecoder
 import com.openstyle.mobile.data.db.TranscriptionStatus
 import com.openstyle.mobile.model.ModelCatalog
+import com.openstyle.mobile.model.ModelInstallState
+import com.openstyle.mobile.model.ModelSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +33,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
@@ -40,6 +43,7 @@ class TranscriptionService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val jobQueue = Channel<FileWorkItem>(Channel.UNLIMITED)
     private val activeJobMap = ConcurrentHashMap<String, Job>()
+    private val activeDownloadWatchers = ConcurrentHashMap<String, Job>()
     private var queueConsumerStarted = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var activeFileJobCount = 0
@@ -201,6 +205,43 @@ class TranscriptionService : Service() {
                 ensureQueueConsumer(app)
                 activeFileJobCount++
                 jobQueue.trySend(FileWorkItem.Retranscribe(id, modelId, language, cleanStyle))
+            }
+
+            ACTION_DOWNLOAD_MODEL -> {
+                val modelId = intent.getStringExtra(EXTRA_MODEL_ID) ?: return START_NOT_STICKY
+                val spec = ModelCatalog.findById(modelId) ?: return START_NOT_STICKY
+                if (!app.container.liveRecorder.isActive() && activeFileJobCount == 0) {
+                    startForegroundWithType(
+                        notification = buildDownloadNotification(
+                            spec = spec,
+                            downloadedBytes = 0L,
+                            totalBytes = spec.expectedSizeBytes,
+                            verifying = false,
+                        ),
+                        includeMicrophone = false,
+                    )
+                } else if (!isForegroundActive) {
+                    startForegroundWithType(
+                        notification = buildDownloadNotification(
+                            spec = spec,
+                            downloadedBytes = 0L,
+                            totalBytes = spec.expectedSizeBytes,
+                            verifying = false,
+                        ),
+                        includeMicrophone = app.container.liveRecorder.isActive(),
+                    )
+                }
+                acquireWakeLock()
+                launchModelDownloadWatcher(app, spec)
+            }
+
+            ACTION_CANCEL_DOWNLOAD -> {
+                val modelId = intent.getStringExtra(EXTRA_MODEL_ID)
+                if (modelId != null) {
+                    app.container.modelDownloader.cancelDownload(modelId)
+                    activeDownloadWatchers.remove(modelId)?.cancel()
+                }
+                stopSelfIfIdle()
             }
         }
 
@@ -522,9 +563,73 @@ class TranscriptionService : Service() {
         }
     }
 
+    private fun launchModelDownloadWatcher(app: OpenstyleApp, spec: ModelSpec) {
+        if (activeDownloadWatchers[spec.id]?.isActive == true) return
+        val downloadJob = app.container.modelDownloader.startDownload(spec.id)
+        if (downloadJob == null) {
+            stopSelfIfIdle()
+            return
+        }
+        val watcher = serviceScope.launch(Dispatchers.Main.immediate) {
+            val progressJob = launch {
+                var lastNotifMs = 0L
+                app.container.modelDownloader.states.collect { states ->
+                    val st = states[spec.id] ?: return@collect
+                    if (!isForegroundActive || app.container.liveRecorder.isActive() || activeFileJobCount > 0) {
+                        return@collect
+                    }
+                    val now = System.currentTimeMillis()
+                    when (st) {
+                        is ModelInstallState.Downloading -> {
+                            if (now - lastNotifMs >= 750L) {
+                                lastNotifMs = now
+                                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                                nm.notify(
+                                    NOTIFICATION_ID,
+                                    buildDownloadNotification(
+                                        spec = spec,
+                                        downloadedBytes = st.downloadedBytes,
+                                        totalBytes = st.totalBytes,
+                                        verifying = false,
+                                    ),
+                                )
+                            }
+                        }
+                        is ModelInstallState.Verifying -> {
+                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                            nm.notify(
+                                NOTIFICATION_ID,
+                                buildDownloadNotification(
+                                    spec = spec,
+                                    downloadedBytes = spec.expectedSizeBytes,
+                                    totalBytes = spec.expectedSizeBytes,
+                                    verifying = true,
+                                ),
+                            )
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+            try {
+                downloadJob.join()
+                val finalState = app.container.modelDownloader.states.value[spec.id]
+                if (finalState is ModelInstallState.Installed && !spec.isHelper) {
+                    notifyModelDownloadCompleted(spec)
+                }
+            } finally {
+                progressJob.cancel()
+                activeDownloadWatchers.remove(spec.id)
+                stopSelfIfIdle()
+            }
+        }
+        activeDownloadWatchers[spec.id] = watcher
+    }
+
     private fun stopSelfIfIdle() {
         val app = application as OpenstyleApp
-        if (activeFileJobCount == 0 && !app.container.liveRecorder.isActive()) {
+        val hasDownloads = activeDownloadWatchers.isNotEmpty() || app.container.modelDownloader.hasActiveDownloads()
+        if (activeFileJobCount == 0 && !hasDownloads && !app.container.liveRecorder.isActive()) {
             isForegroundActive = false
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -709,6 +814,99 @@ class TranscriptionService : Service() {
         nm.notify(doneId, notif)
     }
 
+    private fun buildDownloadNotification(
+        spec: ModelSpec,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        verifying: Boolean,
+    ): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_ROUTE, "models")
+        }
+        val contentPi = PendingIntent.getActivity(
+            this,
+            5,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val cancelIntent = Intent(this, TranscriptionService::class.java).apply {
+            action = ACTION_CANCEL_DOWNLOAD
+            putExtra(EXTRA_MODEL_ID, spec.id)
+        }
+        val cancelPi = PendingIntent.getService(
+            this,
+            6,
+            cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val pct = if (totalBytes > 0L) {
+            ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+        val title = if (verifying) {
+            "Verificando ${spec.title}"
+        } else {
+            "Baixando ${spec.title} · $pct%"
+        }
+        val text = if (verifying) {
+            "Validando integridade SHA-256..."
+        } else if (totalBytes > 0L) {
+            "${ModelCatalog.formatBytes(downloadedBytes)} / ${ModelCatalog.formatBytes(totalBytes)} · Continua com a tela desligada"
+        } else {
+            "Preparando download local..."
+        }
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSmallIcon(R.drawable.ic_stat_openstyle)
+            .setContentIntent(contentPi)
+            .setOngoing(true)
+            .setSilent(true)
+            .addAction(0, "Cancelar", cancelPi)
+
+        if (verifying || totalBytes <= 0L) {
+            builder.setProgress(0, 0, true)
+        } else {
+            builder.setProgress(100, pct, false)
+        }
+        return builder.build()
+    }
+
+    private fun notifyModelDownloadCompleted(spec: ModelSpec) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_ROUTE, "models")
+        }
+        val contentPi = PendingIntent.getActivity(
+            this,
+            spec.id.hashCode(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notif = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Modelo pronto para uso")
+            .setContentText("${spec.title} instalado (100% offline)")
+            .setSmallIcon(R.drawable.ic_stat_openstyle)
+            .setContentIntent(contentPi)
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .build()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(completionNotificationId("model_${spec.id}"), notif)
+    }
+
     override fun onDestroy() {
         isForegroundActive = false
         releaseWakeLock()
@@ -736,6 +934,8 @@ class TranscriptionService : Service() {
         private const val ACTION_RESUME_LIVE = "com.openstyle.mobile.action.RESUME_LIVE"
         private const val ACTION_STOP_LIVE = "com.openstyle.mobile.action.STOP_LIVE"
         private const val ACTION_CANCEL_JOB = "com.openstyle.mobile.action.CANCEL_JOB"
+        private const val ACTION_DOWNLOAD_MODEL = "com.openstyle.mobile.action.DOWNLOAD_MODEL"
+        private const val ACTION_CANCEL_DOWNLOAD = "com.openstyle.mobile.action.CANCEL_DOWNLOAD"
 
         private const val EXTRA_TRANSCRIPTION_ID = "extra_transcription_id"
         private const val EXTRA_RAW_INPUT_PATH = "extra_raw_input_path"
@@ -798,6 +998,31 @@ class TranscriptionService : Service() {
                 putExtra(EXTRA_TRANSCRIPTION_ID, transcriptionId)
             }
             context.startService(intent)
+        }
+
+        fun startModelDownload(context: Context, modelId: String) {
+            val intent = Intent(context, TranscriptionService::class.java).apply {
+                action = ACTION_DOWNLOAD_MODEL
+                putExtra(EXTRA_MODEL_ID, modelId)
+            }
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.onFailure { err ->
+                Log.w(TAG, "Falling back to direct model download (FGS unavailable): ${err.message}")
+                (context.applicationContext as? OpenstyleApp)?.container?.modelDownloader?.startDownload(modelId)
+            }
+        }
+
+        fun cancelModelDownload(context: Context, modelId: String) {
+            val intent = Intent(context, TranscriptionService::class.java).apply {
+                action = ACTION_CANCEL_DOWNLOAD
+                putExtra(EXTRA_MODEL_ID, modelId)
+            }
+            runCatching {
+                context.startService(intent)
+            }.onFailure {
+                (context.applicationContext as? OpenstyleApp)?.container?.modelDownloader?.cancelDownload(modelId)
+            }
         }
     }
 }

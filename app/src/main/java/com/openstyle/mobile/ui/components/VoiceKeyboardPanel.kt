@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,6 +46,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openstyle.mobile.ime.VoiceImeActionType
@@ -81,6 +81,7 @@ fun VoiceKeyboardPanel(
     onUndo: () -> Unit,
     onPerformAction: () -> Unit,
     onSetupAction: () -> Unit,
+    bottomSafeArea: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val colors = OpenstyleTheme.colors
@@ -90,7 +91,7 @@ fun VoiceKeyboardPanel(
         modifier = modifier
             .fillMaxWidth()
             .background(colors.background)
-            .navigationBarsPadding(),
+            .padding(bottom = bottomSafeArea),
     ) {
         HorizontalDivider(thickness = 1.dp, color = colors.border)
 
@@ -401,7 +402,7 @@ fun VoiceKeyboardPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {

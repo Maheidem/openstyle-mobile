@@ -88,11 +88,13 @@ class VoiceImeController(
     fun refreshReadiness(
         hasMicPermission: Boolean,
         preferredAppModelId: String,
+        voiceImeModelId: String = "",
         languageCode: String,
         canUndo: Boolean,
     ): ModelSpec? {
         val resolvedModel = resolveVoiceImeModel(
             states = modelDownloader.states.value,
+            voiceImeModelId = voiceImeModelId,
             preferredAppModelId = preferredAppModelId,
         )
         val liveBusy = liveRecorder.state.value.isRecording
@@ -130,6 +132,7 @@ class VoiceImeController(
     fun startDictation(
         hasMicPermission: Boolean,
         preferredAppModelId: String,
+        voiceImeModelId: String = "",
         language: String,
         cleanStyle: Boolean,
         threads: Int,
@@ -140,6 +143,7 @@ class VoiceImeController(
         val modelSpec = refreshReadiness(
             hasMicPermission = hasMicPermission,
             preferredAppModelId = preferredAppModelId,
+            voiceImeModelId = voiceImeModelId,
             languageCode = language,
             canUndo = _state.value.canUndo,
         )
@@ -471,15 +475,18 @@ class VoiceImeController(
         private const val FRAME_SAMPLES = (SAMPLE_RATE * FRAME_MS) / 1000
 
         /**
-         * Prefers Cohere 2.0 Nano Q8_0 for lowest latency & RAM footprint inside an IME;
-         * falls back to the user's active installed model or any installed ASR model.
+         * Resolves which ASR model the Voice IME should run:
+         * 1. Explicit [voiceImeModelId] chosen in Voice Keyboard settings (if installed).
+         * 2. The user's active app model [preferredAppModelId] (if installed).
+         * 3. Any remaining installed ASR model as a safe fallback.
          */
         fun resolveVoiceImeModel(
             states: Map<String, ModelInstallState>,
+            voiceImeModelId: String = "",
             preferredAppModelId: String,
         ): ModelSpec? {
-            if (states[ModelCatalog.ID_COHERE_NANO_Q8_0] is ModelInstallState.Installed) {
-                return ModelCatalog.findById(ModelCatalog.ID_COHERE_NANO_Q8_0)
+            if (voiceImeModelId.isNotBlank() && states[voiceImeModelId] is ModelInstallState.Installed) {
+                return ModelCatalog.findById(voiceImeModelId)
             }
             if (states[preferredAppModelId] is ModelInstallState.Installed) {
                 return ModelCatalog.findById(preferredAppModelId)

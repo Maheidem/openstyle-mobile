@@ -34,6 +34,7 @@ data class UserSettings(
     val voiceImeAutoStart: Boolean = true,
     val voiceImeAutoReturnOnStop: Boolean = false,
     val voiceImeLanguage: String = "",
+    val voiceImeModelId: String = "",
 ) {
     val effectiveVoiceImeLanguage: String
         get() = voiceImeLanguage.ifBlank { language }
@@ -56,6 +57,7 @@ class AppPreferences(
         val VOICE_IME_AUTO_START = booleanPreferencesKey("voice_ime_auto_start")
         val VOICE_IME_AUTO_RETURN = booleanPreferencesKey("voice_ime_auto_return_on_stop")
         val VOICE_IME_LANGUAGE = stringPreferencesKey("voice_ime_language")
+        val VOICE_IME_MODEL_ID = stringPreferencesKey("voice_ime_model_id")
     }
 
     val settingsFlow: Flow<UserSettings> = context.openstyleDataStore.data.map { prefs ->
@@ -70,6 +72,7 @@ class AppPreferences(
             voiceImeAutoStart = prefs[Keys.VOICE_IME_AUTO_START] ?: true,
             voiceImeAutoReturnOnStop = prefs[Keys.VOICE_IME_AUTO_RETURN] ?: false,
             voiceImeLanguage = prefs[Keys.VOICE_IME_LANGUAGE] ?: "",
+            voiceImeModelId = prefs[Keys.VOICE_IME_MODEL_ID] ?: "",
         )
     }
 
@@ -111,5 +114,9 @@ class AppPreferences(
 
     suspend fun setVoiceImeLanguage(language: String) {
         context.openstyleDataStore.edit { it[Keys.VOICE_IME_LANGUAGE] = language }
+    }
+
+    suspend fun setVoiceImeModelId(modelId: String) {
+        context.openstyleDataStore.edit { it[Keys.VOICE_IME_MODEL_ID] = modelId }
     }
 }

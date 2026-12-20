@@ -189,25 +189,61 @@ class VoiceImeTextInserterTest {
     }
 
     @Test
-    fun `resolveVoiceImeModel prefers Nano Q8_0 when installed and falls back to Full`() {
+    fun `resolveVoiceImeModel respects explicit keyboard model choice and app active model`() {
         val bothInstalled = mapOf(
             ModelCatalog.ID_COHERE_Q8_0 to ModelInstallState.Installed(2_352_361_856L),
             ModelCatalog.ID_COHERE_NANO_Q8_0 to ModelInstallState.Installed(527_797_280L),
         )
+        // Default ("Mesmo do app"): follows the app's activeModelId (Cohere 2.0 Full) even when Nano is installed
         assertEquals(
-            ModelCatalog.ID_COHERE_NANO_Q8_0,
-            VoiceImeController.resolveVoiceImeModel(bothInstalled, ModelCatalog.ID_COHERE_Q8_0)?.id,
+            ModelCatalog.ID_COHERE_Q8_0,
+            VoiceImeController.resolveVoiceImeModel(
+                states = bothInstalled,
+                voiceImeModelId = "",
+                preferredAppModelId = ModelCatalog.ID_COHERE_Q8_0,
+            )?.id,
         )
 
+        // Explicit keyboard override to Nano
+        assertEquals(
+            ModelCatalog.ID_COHERE_NANO_Q8_0,
+            VoiceImeController.resolveVoiceImeModel(
+                states = bothInstalled,
+                voiceImeModelId = ModelCatalog.ID_COHERE_NANO_Q8_0,
+                preferredAppModelId = ModelCatalog.ID_COHERE_Q8_0,
+            )?.id,
+        )
+
+        // Explicit keyboard override to Full even if app uses Nano
+        assertEquals(
+            ModelCatalog.ID_COHERE_Q8_0,
+            VoiceImeController.resolveVoiceImeModel(
+                states = bothInstalled,
+                voiceImeModelId = ModelCatalog.ID_COHERE_Q8_0,
+                preferredAppModelId = ModelCatalog.ID_COHERE_NANO_Q8_0,
+            )?.id,
+        )
+
+        // Falls back cleanly if explicit keyboard model isn't installed
         val onlyFullInstalled = mapOf(
             ModelCatalog.ID_COHERE_Q8_0 to ModelInstallState.Installed(2_352_361_856L),
         )
         assertEquals(
             ModelCatalog.ID_COHERE_Q8_0,
-            VoiceImeController.resolveVoiceImeModel(onlyFullInstalled, ModelCatalog.ID_COHERE_Q8_0)?.id,
+            VoiceImeController.resolveVoiceImeModel(
+                states = onlyFullInstalled,
+                voiceImeModelId = ModelCatalog.ID_COHERE_NANO_Q8_0,
+                preferredAppModelId = ModelCatalog.ID_COHERE_Q8_0,
+            )?.id,
         )
 
-        assertNull(VoiceImeController.resolveVoiceImeModel(emptyMap(), ModelCatalog.ID_COHERE_Q8_0))
+        assertNull(
+            VoiceImeController.resolveVoiceImeModel(
+                states = emptyMap(),
+                voiceImeModelId = "",
+                preferredAppModelId = ModelCatalog.ID_COHERE_Q8_0,
+            ),
+        )
     }
 
     @Test

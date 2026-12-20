@@ -70,6 +70,7 @@ import com.openstyle.mobile.model.ModelDownloader
 import com.openstyle.mobile.model.ModelFamily
 import com.openstyle.mobile.model.ModelInstallState
 import com.openstyle.mobile.model.ModelSpec
+import com.openstyle.mobile.service.TranscriptionService
 import com.openstyle.mobile.ui.components.EditorialButton
 import com.openstyle.mobile.ui.components.EditorialButtonStyle
 import com.openstyle.mobile.ui.components.EditorialCard
@@ -178,8 +179,8 @@ fun ModelsSettingsScreen(
                     isSelected = isSelected,
                     isRecommended = isRecommended,
                     initialAdvancedExpanded = initialExpandedFamilyId == family.id,
-                    onDownload = { specId -> container.modelDownloader.startDownload(specId) },
-                    onCancel = { specId -> container.modelDownloader.cancelDownload(specId) },
+                    onDownload = { specId -> TranscriptionService.startModelDownload(context, specId) },
+                    onCancel = { specId -> TranscriptionService.cancelModelDownload(context, specId) },
                     onSelect = { specId ->
                         scope.launch { container.preferences.setActiveModelId(specId) }
                     },
@@ -347,10 +348,22 @@ fun ModelsSettingsScreen(
             }
 
             item(key = "voice_keyboard_ime") {
+                val installedModels = ModelCatalog.asrModels.filter { spec ->
+                    installStates[spec.id] is ModelInstallState.Installed
+                }
                 val imeModel = VoiceImeController.resolveVoiceImeModel(
                     states = installStates,
+                    voiceImeModelId = settings.voiceImeModelId,
                     preferredAppModelId = settings.activeModelId,
                 )
+                val selectedImeOption = if (
+                    settings.voiceImeModelId.isNotBlank() &&
+                    installedModels.any { it.id == settings.voiceImeModelId }
+                ) {
+                    settings.voiceImeModelId
+                } else {
+                    ""
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 MonoEyebrow("TECLADO DE VOZ (OFFLINE)")
                 Spacer(modifier = Modifier.height(10.dp))
@@ -393,15 +406,61 @@ fun ModelsSettingsScreen(
                         lineHeight = 18.sp,
                         color = colors.mutedForeground,
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     MonoEyebrow(
                         text = if (imeModel != null) {
-                            "MOTOR DO TECLADO · ${imeModel.shortLabel}"
+                            "MODELO DO TECLADO · ${imeModel.shortLabel}"
                         } else {
-                            "BAIXE O COHERE 2.0 NANO PARA USAR O TECLADO"
+                            "BAIXE UM MODELO ACIMA PARA USAR O TECLADO"
                         },
                         color = if (imeModel != null) colors.accentPassiveInk else colors.mutedForeground,
                     )
+                    if (installedModels.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val options = buildList {
+                                add("" to "Mesmo do app")
+                                installedModels.forEach { spec ->
+                                    val label = when (spec.id) {
+                                        ModelCatalog.ID_COHERE_Q8_0 -> "Cohere 2.0 (Full)"
+                                        ModelCatalog.ID_COHERE_NANO_Q8_0 -> "Cohere 2.0 Nano"
+                                        else -> spec.shortLabel
+                                    }
+                                    add(spec.id to label)
+                                }
+                            }
+                            options.forEach { (optionId, label) ->
+                                val selected = selectedImeOption == optionId
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (selected) colors.accentPassiveBg else colors.background)
+                                        .border(
+                                            BorderStroke(
+                                                1.dp,
+                                                if (selected) colors.accentPassiveBorder else colors.border,
+                                            ),
+                                            RoundedCornerShape(999.dp),
+                                        )
+                                        .clickable {
+                                            scope.launch { container.preferences.setVoiceImeModelId(optionId) }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontFamily = UrbanistFamily,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontSize = 12.5.sp,
+                                        color = if (selected) colors.accentPassiveInk else colors.foreground,
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
                     if (!voiceImeEnabled) {

@@ -8,12 +8,18 @@ import android.os.Build
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -73,6 +79,9 @@ class OpenstyleVoiceImeService :
         ResolvedImeAction(VoiceImeActionType.NEWLINE, EditorInfo.IME_ACTION_NONE),
     )
 
+    private val bottomSystemOverlapPx = mutableIntStateOf(0)
+    private var activeComposeView: ComposeView? = null
+
     private val container
         get() = (application as OpenstyleApp).container
 
@@ -84,7 +93,8 @@ class OpenstyleVoiceImeService :
     }
 
     override fun onCreateInputView(): View {
-        val decorView = window?.window?.decorView
+        val imeWindow = window?.window
+        val decorView = imeWindow?.decorView
         if (decorView != null) {
             decorView.setViewTreeLifecycleOwner(this)
             decorView.setViewTreeViewModelStoreOwner(this)
@@ -92,7 +102,7 @@ class OpenstyleVoiceImeService :
         }
 
         val appContainer = container
-        return ComposeView(this).apply {
+        val composeView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@OpenstyleVoiceImeService)
             setViewTreeViewModelStoreOwner(this@OpenstyleVoiceImeService)
             setViewTreeSavedStateRegistryOwner(this@OpenstyleVoiceImeService)
@@ -103,11 +113,23 @@ class OpenstyleVoiceImeService :
                 )
                 val imeState by appContainer.voiceImeController.state.collectAsState()
                 val action by currentAction
+                val overlapPx by bottomSystemOverlapPx
+                val bottomSafeArea = with(LocalDensity.current) { overlapPx.toDp() }
 
                 OpenstyleTheme(themeMode = settings.themeMode) {
+                    val isDark = OpenstyleTheme.colors.isDark
+                    SideEffect {
+                        val w = window?.window
+                        val d = w?.decorView
+                        if (w != null && d != null) {
+                            WindowInsetsControllerCompat(w, d).isAppearanceLightNavigationBars = !isDark
+                        }
+                    }
+
                     VoiceKeyboardPanel(
                         state = imeState,
                         actionType = action.type,
+                        bottomSafeArea = bottomSafeArea,
                         onToggleDictation = { toggleDictation() },
                         onSwitchKeyboard = { switchBackToPreviousKeyboard() },
                         onCycleLanguage = { cycleQuickLanguage() },
@@ -148,6 +170,26 @@ class OpenstyleVoiceImeService :
                 }
             }
         }
+        activeComposeView = composeView
+
+        if (decorView != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(decorView) { _, insets ->
+                updateBottomSystemOverlap(composeView, decorView, insets)
+                insets
+            }
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(composeView) { _, insets ->
+            updateBottomSystemOverlap(composeView, decorView, insets)
+            insets
+        }
+        composeView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val currentInsets = ViewCompat.getRootWindowInsets(composeView)
+                ?: decorView?.let { ViewCompat.getRootWindowInsets(it) }
+            if (currentInsets != null) {
+                updateBottomSystemOverlap(composeView, decorView, currentInsets)
+            }
+        }
+        return composeView
     }
 
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
@@ -157,6 +199,14 @@ class OpenstyleVoiceImeService :
 
         if (!restarting) {
             textInserter.resetSession()
+        }
+        window?.window?.decorView?.let { decor ->
+            ViewCompat.requestApplyInsets(decor)
+            activeComposeView?.let { cv ->
+                ViewCompat.getRootWindowInsets(decor)?.let { insets ->
+                    updateBottomSystemOverlap(cv, decor, insets)
+                }
+            }
         }
         currentAction.value = if (editorInfo != null) {
             VoiceImeTextInserter.resolveImeAction(editorInfo.imeOptions, editorInfo.inputType)
@@ -171,6 +221,7 @@ class OpenstyleVoiceImeService :
             val model = container.voiceImeController.refreshReadiness(
                 hasMicPermission = hasMic,
                 preferredAppModelId = settings.activeModelId,
+                voiceImeModelId = settings.voiceImeModelId,
                 languageCode = settings.effectiveVoiceImeLanguage,
                 canUndo = textInserter.canUndo,
             )
@@ -215,6 +266,7 @@ class OpenstyleVoiceImeService :
         container.voiceImeController.startDictation(
             hasMicPermission = hasMic,
             preferredAppModelId = settings.activeModelId,
+            voiceImeModelId = settings.voiceImeModelId,
             language = settings.effectiveVoiceImeLanguage,
             cleanStyle = settings.cleanStyle,
             threads = settings.threads,
@@ -284,6 +336,33 @@ class OpenstyleVoiceImeService :
             if (requestMicPermission) putExtra(EXTRA_REQUEST_MIC_PERMISSION, true)
         }
         startActivity(intent)
+    }
+
+    private fun updateBottomSystemOverlap(
+        composeView: View,
+        decorView: View?,
+        insets: WindowInsetsCompat,
+    ) {
+        val barMask = WindowInsetsCompat.Type.navigationBars() or
+            WindowInsetsCompat.Type.mandatorySystemGestures() or
+            WindowInsetsCompat.Type.displayCutout()
+        val directBottom = insets.getInsets(barMask).bottom
+        val decorBottom = decorView?.let { ViewCompat.getRootWindowInsets(it)?.getInsets(barMask)?.bottom } ?: 0
+        val systemBottom = maxOf(directBottom, decorBottom)
+
+        val overlap = if (decorView != null && decorView.height > 0 && composeView.height > 0) {
+            val loc = IntArray(2)
+            composeView.getLocationInWindow(loc)
+            val composeBottomInWindow = loc[1] + composeView.height
+            val safeBottomInWindow = decorView.height - systemBottom
+            (composeBottomInWindow - safeBottomInWindow).coerceAtLeast(0)
+        } else {
+            systemBottom
+        }
+
+        if (bottomSystemOverlapPx.intValue != overlap) {
+            bottomSystemOverlapPx.intValue = overlap
+        }
     }
 
     private fun hasMicPermission(): Boolean {

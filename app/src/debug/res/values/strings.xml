@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Openstyle Dev</string>
+    <string name="widget_record_label">Gravar · Openstyle Dev</string>
+    <string name="widget_record_subtitle">Openstyle Dev</string>
+    <string name="quick_tile_record_label">Gravar Dev</string>
+    <string name="voice_ime_label">Openstyle Voz (Dev)</string>
+    <string name="voice_ime_subtype_label">Voz offline (Openstyle Dev)</string>
+</resources>

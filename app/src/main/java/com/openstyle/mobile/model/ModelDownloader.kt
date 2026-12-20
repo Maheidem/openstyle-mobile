@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +47,7 @@ class ModelDownloader(
     private val okHttpClient: OkHttpClient = defaultOkHttpClient(),
     private val freeBytesProvider: () -> Long = { defaultAvailableBytes(modelsDir) },
     private val onBeforeDeleteModel: (suspend (File) -> Unit)? = null,
+    private val retryBackoffMs: List<Long> = DEFAULT_RETRY_BACKOFF_MS,
 ) {
     private val _states = MutableStateFlow<Map<String, ModelInstallState>>(emptyMap())
     val states: StateFlow<Map<String, ModelInstallState>> = _states.asStateFlow()
@@ -101,9 +103,12 @@ class ModelDownloader(
         }
     }
 
-    fun startDownload(modelId: String) {
-        val spec = specs.firstOrNull { it.id == modelId } ?: return
-        if (activeJobs[modelId]?.isActive == true) return
+    fun hasActiveDownloads(): Boolean = activeJobs.values.any { it.isActive }
+
+    fun startDownload(modelId: String): Job? {
+        val spec = specs.firstOrNull { it.id == modelId } ?: return null
+        val existing = activeJobs[modelId]
+        if (existing?.isActive == true) return existing
         val job = scope.launch(Dispatchers.IO) {
             try {
                 downloadBlocking(spec)
@@ -117,6 +122,7 @@ class ModelDownloader(
             }
         }
         activeJobs[modelId] = job
+        return job
     }
 
     fun cancelDownload(modelId: String) {
@@ -175,76 +181,54 @@ class ModelDownloader(
         if (remainingNeeded > 0L && freeBytes < remainingNeeded + SAFETY_MARGIN_BYTES) {
             val msg = "Espaço insuficiente (${ModelCatalog.formatBytes(freeBytes)} livres; necessário ${ModelCatalog.formatBytes(remainingNeeded + SAFETY_MARGIN_BYTES)})"
             setState(spec.id, ModelInstallState.Failed(msg))
-            throw IOException(msg)
+            throw NonRetryableDownloadException(msg)
         }
 
-        if (spec.expectedSizeBytes <= 0L || existingBytes < spec.expectedSizeBytes) {
-            val reqBuilder = Request.Builder().url(spec.downloadUrl)
-            if (existingBytes > 0L) {
-                reqBuilder.header("Range", "bytes=$existingBytes-")
+        var attempt = 0
+        while (spec.expectedSizeBytes <= 0L || existingBytes < spec.expectedSizeBytes) {
+            currentCoroutineContext().ensureActive()
+            existingBytes = if (partFile.exists()) partFile.length() else 0L
+            if (spec.expectedSizeBytes > 0L && existingBytes >= spec.expectedSizeBytes) {
+                break
             }
-            val call = okHttpClient.newCall(reqBuilder.build())
-            setState(
-                spec.id,
-                ModelInstallState.Downloading(
-                    downloadedBytes = existingBytes,
-                    totalBytes = spec.expectedSizeBytes,
-                    bytesPerSec = 0L,
-                ),
-            )
+            if (spec.expectedSizeBytes > 0L && existingBytes > spec.expectedSizeBytes) {
+                partFile.delete()
+                existingBytes = 0L
+            }
 
-            call.execute().use { response ->
-                val code = response.code
-                val isPartial = code == 206
-                val isSatisfied = code == 416 && existingBytes == spec.expectedSizeBytes && spec.expectedSizeBytes > 0L
-                if (!response.isSuccessful && !isSatisfied) {
-                    throw IOException("HTTP $code ao baixar ${spec.fileName}")
+            try {
+                val transferComplete = executeTransferAttempt(spec, partFile, existingBytes)
+                existingBytes = if (partFile.exists()) partFile.length() else 0L
+                if (transferComplete && (spec.expectedSizeBytes <= 0L || existingBytes >= spec.expectedSizeBytes)) {
+                    break
                 }
-                if (!isSatisfied) {
-                    val body = response.body ?: throw IOException("Corpo vazio para ${spec.fileName}")
-                    val append = isPartial && existingBytes > 0L
-                    if (!append) {
-                        existingBytes = 0L
-                    }
-                    val totalBytes = when {
-                        spec.expectedSizeBytes > 0L -> spec.expectedSizeBytes
-                        body.contentLength() > 0L -> existingBytes + body.contentLength()
-                        else -> 0L
-                    }
-
-                    body.byteStream().use { input ->
-                        FileOutputStream(partFile, append).use { output ->
-                            val buf = ByteArray(128 * 1024)
-                            var downloaded = existingBytes
-                            var lastEmitNs = System.nanoTime()
-                            var lastEmitBytes = downloaded
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val read = input.read(buf)
-                                if (read < 0) break
-                                output.write(buf, 0, read)
-                                downloaded += read
-
-                                val nowNs = System.nanoTime()
-                                val deltaNs = nowNs - lastEmitNs
-                                if (deltaNs >= PROGRESS_EMIT_INTERVAL_NS) {
-                                    val bps = ((downloaded - lastEmitBytes) * 1_000_000_000L) / deltaNs.coerceAtLeast(1L)
-                                    setState(
-                                        spec.id,
-                                        ModelInstallState.Downloading(
-                                            downloadedBytes = downloaded,
-                                            totalBytes = totalBytes,
-                                            bytesPerSec = bps.coerceAtLeast(0L),
-                                        ),
-                                    )
-                                    lastEmitNs = nowNs
-                                    lastEmitBytes = downloaded
-                                }
-                            }
-                            output.flush()
-                        }
-                    }
+                // Stream closed cleanly before expectedSizeBytes: treat as transient disconnect and resume
+                if (spec.expectedSizeBytes > 0L && existingBytes < spec.expectedSizeBytes) {
+                    throw IOException("Transferência incompleta ($existingBytes/${spec.expectedSizeBytes})")
                 }
+                break
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (nre: NonRetryableDownloadException) {
+                setState(spec.id, ModelInstallState.Failed(nre.message ?: "Erro no download"))
+                throw nre
+            } catch (io: IOException) {
+                existingBytes = if (partFile.exists()) partFile.length() else 0L
+                if (attempt >= retryBackoffMs.size) {
+                    val friendly = "Conexão interrompida ao baixar ${spec.shortLabel}. Toque para retomar de onde parou."
+                    setState(spec.id, ModelInstallState.Failed(friendly))
+                    throw IOException(friendly, io)
+                }
+                setState(
+                    spec.id,
+                    ModelInstallState.Downloading(
+                        downloadedBytes = existingBytes,
+                        totalBytes = spec.expectedSizeBytes,
+                        bytesPerSec = 0L,
+                    ),
+                )
+                delay(retryBackoffMs[attempt])
+                attempt++
             }
         }
 
@@ -256,7 +240,7 @@ class ModelDownloader(
                 partFile.delete()
                 val msg = "Falha na verificação SHA-256 de ${spec.fileName}"
                 setState(spec.id, ModelInstallState.Failed(msg))
-                throw IOException(msg)
+                throw NonRetryableDownloadException(msg)
             }
         }
 
@@ -271,6 +255,91 @@ class ModelDownloader(
         setState(spec.id, ModelInstallState.Installed(finalFile.length()))
         return@withContext finalFile
     }
+
+    private suspend fun executeTransferAttempt(
+        spec: ModelSpec,
+        partFile: File,
+        initialExistingBytes: Long,
+    ): Boolean {
+        var existingBytes = initialExistingBytes
+        val reqBuilder = Request.Builder().url(spec.downloadUrl)
+        if (existingBytes > 0L) {
+            reqBuilder.header("Range", "bytes=$existingBytes-")
+        }
+        val call = okHttpClient.newCall(reqBuilder.build())
+        setState(
+            spec.id,
+            ModelInstallState.Downloading(
+                downloadedBytes = existingBytes,
+                totalBytes = spec.expectedSizeBytes,
+                bytesPerSec = 0L,
+            ),
+        )
+
+        call.execute().use { response ->
+            val code = response.code
+            val isPartial = code == 206
+            val isSatisfied = code == 416 && existingBytes == spec.expectedSizeBytes && spec.expectedSizeBytes > 0L
+            if (!response.isSuccessful && !isSatisfied) {
+                val msg = "HTTP $code ao baixar ${spec.fileName}"
+                if (code in 400..499 && code != 408 && code != 429) {
+                    throw NonRetryableDownloadException(msg)
+                }
+                throw IOException(msg)
+            }
+            if (isSatisfied) return true
+
+            val body = response.body ?: throw IOException("Corpo vazio para ${spec.fileName}")
+            val append = isPartial && existingBytes > 0L
+            if (!append) {
+                existingBytes = 0L
+            }
+            val totalBytes = when {
+                spec.expectedSizeBytes > 0L -> spec.expectedSizeBytes
+                body.contentLength() > 0L -> existingBytes + body.contentLength()
+                else -> 0L
+            }
+
+            body.byteStream().use { input ->
+                FileOutputStream(partFile, append).use { output ->
+                    val buf = ByteArray(128 * 1024)
+                    var downloaded = existingBytes
+                    var lastEmitNs = System.nanoTime()
+                    var lastEmitBytes = downloaded
+                    try {
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            output.write(buf, 0, read)
+                            downloaded += read
+
+                            val nowNs = System.nanoTime()
+                            val deltaNs = nowNs - lastEmitNs
+                            if (deltaNs >= PROGRESS_EMIT_INTERVAL_NS) {
+                                val bps = ((downloaded - lastEmitBytes) * 1_000_000_000L) / deltaNs.coerceAtLeast(1L)
+                                setState(
+                                    spec.id,
+                                    ModelInstallState.Downloading(
+                                        downloadedBytes = downloaded,
+                                        totalBytes = totalBytes,
+                                        bytesPerSec = bps.coerceAtLeast(0L),
+                                    ),
+                                )
+                                lastEmitNs = nowNs
+                                lastEmitBytes = downloaded
+                            }
+                        }
+                    } finally {
+                        runCatching { output.flush() }
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    private class NonRetryableDownloadException(message: String) : IOException(message)
 
     private fun partFileFor(spec: ModelSpec): File = File(modelsDir, "${spec.fileName}.part")
 
@@ -294,6 +363,7 @@ class ModelDownloader(
     companion object {
         private const val SAFETY_MARGIN_BYTES = 256L * 1024L * 1024L
         private const val PROGRESS_EMIT_INTERVAL_NS = 150_000_000L
+        private val DEFAULT_RETRY_BACKOFF_MS = listOf(1_500L, 3_000L, 6_000L, 10_000L)
 
         fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
