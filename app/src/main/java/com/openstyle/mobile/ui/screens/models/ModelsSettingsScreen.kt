@@ -1,5 +1,9 @@
 package com.openstyle.mobile.ui.screens.models
 
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +34,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Tune
@@ -50,12 +55,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.openstyle.mobile.AppContainer
 import com.openstyle.mobile.data.prefs.ThemeMode
 import com.openstyle.mobile.data.prefs.UserSettings
+import com.openstyle.mobile.ime.VoiceImeController
 import com.openstyle.mobile.model.ModelCatalog
 import com.openstyle.mobile.model.ModelDownloader
 import com.openstyle.mobile.model.ModelFamily
@@ -88,7 +97,12 @@ fun ModelsSettingsScreen(
     initialDiagnosticsExpanded: Boolean = false,
 ) {
     val colors = OpenstyleTheme.colors
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var voiceImeEnabled by remember { mutableStateOf(isOpenstyleVoiceImeEnabled(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        voiceImeEnabled = isOpenstyleVoiceImeEnabled(context)
+    }
 
     val installStates by container.modelDownloader.states.collectAsState()
     val settings by container.preferences.settingsFlow.collectAsState(
@@ -327,6 +341,179 @@ fun ModelsSettingsScreen(
                             contentDescription = "Abrir guia inicial",
                             tint = colors.mutedForeground,
                             modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            item(key = "voice_keyboard_ime") {
+                val imeModel = VoiceImeController.resolveVoiceImeModel(
+                    states = installStates,
+                    preferredAppModelId = settings.activeModelId,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                MonoEyebrow("TECLADO DE VOZ (OFFLINE)")
+                Spacer(modifier = Modifier.height(10.dp))
+                EditorialCard(padding = PaddingValues(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Keyboard,
+                                contentDescription = null,
+                                tint = colors.foreground,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Openstyle Voz",
+                                fontFamily = SpaceGroteskFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp,
+                                color = colors.foreground,
+                            )
+                        }
+                        if (voiceImeEnabled) {
+                            PassiveBadge(text = "ATIVADO", showDot = true)
+                        } else {
+                            NeutralBadge(text = "DESATIVADO")
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Dite por voz em qualquer app (WhatsApp, Gmail, Notas) 100% offline. No seu teclado atual, toque no ícone de teclado da barra inferior para alternar.",
+                        fontFamily = UrbanistFamily,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = colors.mutedForeground,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    MonoEyebrow(
+                        text = if (imeModel != null) {
+                            "MOTOR DO TECLADO · ${imeModel.shortLabel}"
+                        } else {
+                            "BAIXE O COHERE 2.0 NANO PARA USAR O TECLADO"
+                        },
+                        color = if (imeModel != null) colors.accentPassiveInk else colors.mutedForeground,
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    if (!voiceImeEnabled) {
+                        EditorialButton(
+                            text = "Ativar teclado nas configurações",
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            },
+                            style = EditorialButtonStyle.PRIMARY,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            EditorialButton(
+                                text = "Selecionar teclado",
+                                onClick = {
+                                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                    imm?.showInputMethodPicker()
+                                },
+                                style = EditorialButtonStyle.OUTLINE,
+                                modifier = Modifier.weight(1f),
+                            )
+                            EditorialButton(
+                                text = "Configurações",
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        )
+                                    }
+                                },
+                                style = EditorialButtonStyle.OUTLINE,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(thickness = 1.dp, color = colors.border)
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Começar a ouvir ao abrir",
+                                fontFamily = UrbanistFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp,
+                                color = colors.foreground,
+                            )
+                            Text(
+                                text = "Inicia o ditado assim que você alterna para o Openstyle Voz.",
+                                fontFamily = UrbanistFamily,
+                                fontSize = 12.sp,
+                                color = colors.mutedForeground,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = settings.voiceImeAutoStart,
+                            onCheckedChange = { checked ->
+                                scope.launch { container.preferences.setVoiceImeAutoStart(checked) }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = colors.primaryForeground,
+                                checkedTrackColor = colors.foreground,
+                            ),
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Voltar ao teclado anterior ao parar",
+                                fontFamily = UrbanistFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp,
+                                color = colors.foreground,
+                            )
+                            Text(
+                                text = "Retorna automaticamente ao Gboard/Samsung depois de fechar a frase.",
+                                fontFamily = UrbanistFamily,
+                                fontSize = 12.sp,
+                                color = colors.mutedForeground,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = settings.voiceImeAutoReturnOnStop,
+                            onCheckedChange = { checked ->
+                                scope.launch { container.preferences.setVoiceImeAutoReturnOnStop(checked) }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = colors.primaryForeground,
+                                checkedTrackColor = colors.foreground,
+                            ),
                         )
                     }
                 }
@@ -937,3 +1124,11 @@ private fun QuantizationVariantRow(
         }
     }
 }
+
+private fun isOpenstyleVoiceImeEnabled(context: Context): Boolean = runCatching {
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return false
+    imm.enabledInputMethodList.any { info ->
+        info.packageName == context.packageName &&
+            info.serviceName.endsWith("OpenstyleVoiceImeService")
+    }
+}.getOrDefault(false)

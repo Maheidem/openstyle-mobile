@@ -31,7 +31,13 @@ data class UserSettings(
     val keepAudioFiles: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
     val onboardingCompleted: Boolean = false,
-)
+    val voiceImeAutoStart: Boolean = true,
+    val voiceImeAutoReturnOnStop: Boolean = false,
+    val voiceImeLanguage: String = "",
+) {
+    val effectiveVoiceImeLanguage: String
+        get() = voiceImeLanguage.ifBlank { language }
+}
 
 private val Context.openstyleDataStore: DataStore<Preferences> by preferencesDataStore(name = "openstyle_prefs")
 
@@ -47,6 +53,9 @@ class AppPreferences(
         val KEEP_AUDIO = booleanPreferencesKey("keep_audio_files")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val VOICE_IME_AUTO_START = booleanPreferencesKey("voice_ime_auto_start")
+        val VOICE_IME_AUTO_RETURN = booleanPreferencesKey("voice_ime_auto_return_on_stop")
+        val VOICE_IME_LANGUAGE = stringPreferencesKey("voice_ime_language")
     }
 
     val settingsFlow: Flow<UserSettings> = context.openstyleDataStore.data.map { prefs ->
@@ -58,6 +67,9 @@ class AppPreferences(
             keepAudioFiles = prefs[Keys.KEEP_AUDIO] ?: true,
             themeMode = ThemeMode.fromWire(prefs[Keys.THEME_MODE]),
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            voiceImeAutoStart = prefs[Keys.VOICE_IME_AUTO_START] ?: true,
+            voiceImeAutoReturnOnStop = prefs[Keys.VOICE_IME_AUTO_RETURN] ?: false,
+            voiceImeLanguage = prefs[Keys.VOICE_IME_LANGUAGE] ?: "",
         )
     }
 
@@ -87,5 +99,17 @@ class AppPreferences(
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
         context.openstyleDataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    }
+
+    suspend fun setVoiceImeAutoStart(enabled: Boolean) {
+        context.openstyleDataStore.edit { it[Keys.VOICE_IME_AUTO_START] = enabled }
+    }
+
+    suspend fun setVoiceImeAutoReturnOnStop(enabled: Boolean) {
+        context.openstyleDataStore.edit { it[Keys.VOICE_IME_AUTO_RETURN] = enabled }
+    }
+
+    suspend fun setVoiceImeLanguage(language: String) {
+        context.openstyleDataStore.edit { it[Keys.VOICE_IME_LANGUAGE] = language }
     }
 }

@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.util.Log
 import com.openstyle.mobile.asr.AsrEngineManager
 import com.openstyle.mobile.audio.LiveRecorder
+import com.openstyle.mobile.ime.VoiceImeController
 import com.openstyle.mobile.data.db.OpenstyleDatabase
 import com.openstyle.mobile.data.db.TranscriptionRepository
 import com.openstyle.mobile.data.prefs.AppPreferences
@@ -67,6 +68,12 @@ class AppContainer(context: Context) {
         scope = appScope,
         asrEngineManager = asrEngineManager,
         repository = repository,
+    )
+    val voiceImeController = VoiceImeController(
+        scope = appScope,
+        asrEngineManager = asrEngineManager,
+        modelDownloader = modelDownloader,
+        liveRecorder = liveRecorder,
     )
 }
 

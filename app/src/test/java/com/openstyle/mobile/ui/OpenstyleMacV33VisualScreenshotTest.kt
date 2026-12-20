@@ -5,7 +5,12 @@ import android.graphics.Canvas
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.test.core.app.ActivityScenario
 import com.openstyle.mobile.OpenstyleApp
@@ -16,8 +21,12 @@ import com.openstyle.mobile.audio.WaveformEnvelope
 import com.openstyle.mobile.data.db.TranscriptionSource
 import com.openstyle.mobile.data.db.TranscriptionStatus
 import com.openstyle.mobile.data.prefs.ThemeMode
+import com.openstyle.mobile.ime.VoiceImeActionType
+import com.openstyle.mobile.ime.VoiceImePhase
+import com.openstyle.mobile.ime.VoiceImeUiState
 import com.openstyle.mobile.model.ModelCatalog
 import com.openstyle.mobile.model.ModelInstallState
+import com.openstyle.mobile.ui.components.VoiceKeyboardPanel
 import com.openstyle.mobile.ui.screens.detail.TranscriptDetailScreen
 import com.openstyle.mobile.ui.screens.library.LibraryScreen
 import com.openstyle.mobile.ui.screens.models.ModelsSettingsScreen
@@ -356,6 +365,64 @@ class OpenstyleMacV33VisualScreenshotTest {
                     initialStep = OnboardingStep.TRY_AND_READY,
                     onFinish = {},
                 )
+            }
+
+            val previewImeState = VoiceImeUiState(
+                phase = VoiceImePhase.LISTENING,
+                elapsedMs = 6_400L,
+                waveformBars = previewLiveWaveformBars.takeLast(VoiceImeUiState.WAVEFORM_BAR_COUNT),
+                statusHint = "INSERINDO DIRETO NO CAMPO",
+                activeModelShortLabel = "NANO",
+                languageCode = "pt",
+                canUndo = true,
+            )
+
+            capture(scenario, "screen_voice_ime_light.png", ThemeMode.LIGHT) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(OpenstyleTheme.colors.secondary),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    VoiceKeyboardPanel(
+                        state = previewImeState,
+                        actionType = VoiceImeActionType.SEND,
+                        onToggleDictation = {},
+                        onSwitchKeyboard = {},
+                        onCycleLanguage = {},
+                        onOpenSettings = {},
+                        onDeleteChar = {},
+                        onDeleteWord = {},
+                        onInsertQuickToken = {},
+                        onUndo = {},
+                        onPerformAction = {},
+                        onSetupAction = {},
+                    )
+                }
+            }
+
+            capture(scenario, "screen_voice_ime_dark.png", ThemeMode.DARK) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(OpenstyleTheme.colors.secondary),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    VoiceKeyboardPanel(
+                        state = previewImeState.copy(languageCode = "auto", statusHint = "FECHANDO FRASE..."),
+                        actionType = VoiceImeActionType.NEWLINE,
+                        onToggleDictation = {},
+                        onSwitchKeyboard = {},
+                        onCycleLanguage = {},
+                        onOpenSettings = {},
+                        onDeleteChar = {},
+                        onDeleteWord = {},
+                        onInsertQuickToken = {},
+                        onUndo = {},
+                        onPerformAction = {},
+                        onSetupAction = {},
+                    )
+                }
             }
         }
     }

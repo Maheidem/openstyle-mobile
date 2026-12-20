@@ -34,6 +34,7 @@ import com.openstyle.mobile.data.db.TranscriptionSource
 import com.openstyle.mobile.data.db.TranscriptionStatus
 import com.openstyle.mobile.data.prefs.ThemeMode
 import com.openstyle.mobile.data.prefs.UserSettings
+import com.openstyle.mobile.ime.OpenstyleVoiceImeService
 import com.openstyle.mobile.model.ModelCatalog
 import com.openstyle.mobile.service.TranscriptionService
 import com.openstyle.mobile.ui.screens.detail.TranscriptDetailScreen
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
     private val pendingSeekMs = mutableLongStateOf(-1L)
     private val pendingRecordShortcut = mutableStateOf(false)
     private val pendingImportShortcut = mutableStateOf(false)
+    private val pendingMicPermissionOnly = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -156,6 +158,24 @@ class MainActivity : ComponentActivity() {
                     if (recordShortcutFlag) {
                         pendingRecordShortcut.value = false
                         triggerRecordFlow()
+                    }
+                }
+
+                val voiceImeMicPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission(),
+                ) { /* User can now return directly to Openstyle Voz keyboard */ }
+
+                val micPermissionOnlyFlag by pendingMicPermissionOnly
+                LaunchedEffect(micPermissionOnlyFlag) {
+                    if (micPermissionOnlyFlag) {
+                        pendingMicPermissionOnly.value = false
+                        val hasMic = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!hasMic) {
+                            voiceImeMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
                     }
                 }
 
@@ -336,6 +356,16 @@ class MainActivity : ComponentActivity() {
         if (intent.action == ACTION_SHORTCUT_IMPORT) {
             intent.action = Intent.ACTION_MAIN
             pendingImportShortcut.value = true
+            return
+        }
+        if (intent.getBooleanExtra(OpenstyleVoiceImeService.EXTRA_OPEN_MODELS, false)) {
+            intent.removeExtra(OpenstyleVoiceImeService.EXTRA_OPEN_MODELS)
+            pendingNavigationRoute.value = "models"
+            return
+        }
+        if (intent.getBooleanExtra(OpenstyleVoiceImeService.EXTRA_REQUEST_MIC_PERMISSION, false)) {
+            intent.removeExtra(OpenstyleVoiceImeService.EXTRA_REQUEST_MIC_PERMISSION)
+            pendingMicPermissionOnly.value = true
             return
         }
 

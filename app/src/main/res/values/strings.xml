@@ -11,4 +11,6 @@
     <string name="widget_record_icon_desc">Iniciar gravação ao vivo</string>
     <string name="quick_tile_record_label">Gravar Openstyle</string>
     <string name="quick_tile_record_subtitle">100% local</string>
+    <string name="voice_ime_label">Openstyle Voz</string>
+    <string name="voice_ime_subtype_label">Voz offline (Openstyle)</string>
 </resources>
