@@ -1,6 +1,6 @@
 # Openstyle Mobile (Android)
 
-[![Google Play](https://img.shields.io/badge/Google_Play-v1.2.0-111317?logo=google-play&logoColor=white)](https://play.google.com/store/apps/details?id=com.openstyle.mobile)
+[![Google Play](https://img.shields.io/badge/Google_Play-v1.3.0-111317?logo=google-play&logoColor=white)](https://play.google.com/store/apps/details?id=com.openstyle.mobile)
 [![GitHub Release](https://img.shields.io/github/v/release/Maheidem/openstyle-mobile?color=2563EB&label=APK%20Release)](https://github.com/Maheidem/openstyle-mobile/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-64748B)](LICENSE)
 
@@ -12,7 +12,7 @@ Companion project to [Openstyle Desktop (macOS)](https://github.com/Maheidem/ope
 
 ---
 
-## Install (v1.2.0)
+## Install (v1.3.0)
 
 ### Option 1 — Google Play Store (Recommended)
 
@@ -23,7 +23,7 @@ Openstyle Mobile is available worldwide on Google Play (`com.openstyle.mobile`):
 
 ### Option 2 — Direct Signed APK (`arm64-v8a`, Android 10+)
 
-Download `openstyle-mobile-v1.2.0-arm64-v8a.apk` from [**GitHub Releases**](https://github.com/Maheidem/openstyle-mobile/releases/latest) (SHA-256 checksum included in `SHA256SUMS.txt`).
+Download `openstyle-mobile-v1.3.0-arm64-v8a.apk` from [**GitHub Releases**](https://github.com/Maheidem/openstyle-mobile/releases/latest) (SHA-256 checksum included in `SHA256SUMS.txt`).
 
 - **Auto-updates via [Obtainium](https://github.com/ImranR98/Obtainium):** add `https://github.com/Maheidem/openstyle-mobile` as a GitHub source.
 - **Hardware requirements:** Android 10+ (`minSdk 29`), 64-bit ARM (`arm64-v8a`), 6–12 GB RAM recommended (8+ GB for Cohere Transcribe 2.0 Full 2.1B; 6–8 GB devices can also run Nano or Q4).
@@ -34,14 +34,16 @@ Download `openstyle-mobile-v1.2.0-arm64-v8a.apk` from [**GitHub Releases**](http
 
 ## Highlights
 
+- **Offline Voice Keyboard (`Openstyle Voz`)**: System-wide Android voice keyboard (`InputMethodService`) for dictating in any app 100% offline — live punctuated insertion, quick language switch, smart spacing, undo & hold-word backspace, adaptive Send/Return key, and a dedicated keyboard model selector (**Same as app / Cohere 2.0 Full / Nano**).
 - **Live Transcription (*as it happens*)**: Tap Record and watch punctuated text appear incrementally on a distraction-free stage with a continuous live waveform and soft italic draft highlight. Survives screen-off via `ForegroundService` (`microphone` + `dataSync`) and `PARTIAL_WAKE_LOCK`, plus a Home Screen **Record Widget** and **Quick Settings Tile**.
 - **Share from WhatsApp / Telegram / Voice Recorder**: Share `.opus`, `.ogg`, `.m4a`, `.mp3`, `.wav`, `.flac`, or `.aac` files directly to Openstyle via Android Share Sheet (`ACTION_SEND`). Decoded natively with Android `MediaExtractor` + `MediaCodec` + stateful anti-aliased resampler (zero FFmpeg bloat).
 - **Editorial Waveform Timeline & 10 ms Word Sync**: Flush-left vertical waveform rail with fisheye magnification lens, accelerated edge scrubbing, ±6 s player microscope, and an iOS-style text magnifier ruler. Tap any word to seek to its exact millisecond timestamp — powered by **Cohere Transcribe 2.0**'s native CTC + boundary heads.
 - **Inline Editing, Favorites & 30-Day Trash**: Long-press any segment to edit in place under a Single Focus layout (pauses playback and dims surrounding rows), star important recordings, and restore soft-deleted items from the Trash sheet within 30 days.
-- **Heavyweight Local Models (Downloaded On-Demand)**:
+- **Heavyweight Local Models (Downloaded On-Demand in Background)**:
   - **Cohere Transcribe 2.0 Full (2.1B)** — `Q8_0` (default) & `Q4_K_M`
   - **Cohere Transcribe 2.0 Nano** — `Q8_0` (fast / lighter RAM footprint)
   - **Silero VAD v6.2** — automatic pre-ASR speech gating (`voicedMs >= 60 ms`)
+  - Background-proof downloads via `ForegroundService` + automatic `HTTP Range` resume across screen-off or network switches.
   - Supports **Portuguese (PT-BR)**, **English**, `auto` language detection, and 12+ additional languages, plus **Clean** / **Verbatim** transcript style.
 - **Export & Share**: Copy text, export Markdown (`.md`) or SubRip subtitles (`.srt`) with millisecond accuracy.
 - **Openstyle Design System v1.0**: Unified Light & Dark Editorial UI (`Urbanist`, `DM Sans`, `JetBrains Mono`), WCAG AA contrast, and zero-ratchet token conformance with [`Maheidem/openstyle-design-system`](https://github.com/Maheidem/openstyle-design-system).
