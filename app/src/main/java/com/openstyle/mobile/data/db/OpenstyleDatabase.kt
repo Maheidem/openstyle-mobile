@@ -9,10 +9,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
+        FolderEntity::class,
         TranscriptionEntity::class,
         TranscriptSegmentEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class OpenstyleDatabase : RoomDatabase() {
@@ -45,13 +46,33 @@ abstract class OpenstyleDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `folders` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `colorKey` TEXT NOT NULL,
+                        `parentId` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("ALTER TABLE transcriptions ADD COLUMN folderId TEXT DEFAULT NULL")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_transcriptions_folderId ON transcriptions (folderId)")
+            }
+        }
+
         fun build(context: Context): OpenstyleDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 OpenstyleDatabase::class.java,
                 "openstyle_mobile.db",
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
     }
 }

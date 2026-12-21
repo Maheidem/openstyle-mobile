@@ -12,12 +12,17 @@ object AccessibilityLabels {
         tags: List<String>,
         inSelectionMode: Boolean,
         isSelected: Boolean,
+        folderName: String? = null,
     ): String {
         val parts = mutableListOf<String>()
         parts += title.trim().ifBlank { "Gravação sem título" }
         val cleanDuration = durationLabel?.trim().orEmpty()
         if (cleanDuration.isNotEmpty()) {
             parts += cleanDuration
+        }
+        val cleanFolder = folderName?.trim().orEmpty()
+        if (cleanFolder.isNotEmpty()) {
+            parts += "pasta $cleanFolder"
         }
         if (isStarred) {
             parts += "favorita"
@@ -51,6 +56,12 @@ object AccessibilityLabels {
         0 -> "Compartilhar selecionados"
         1 -> "Compartilhar 1 gravação selecionada"
         else -> "Compartilhar $count gravações selecionadas"
+    }
+
+    fun selectionMoveActionDescription(count: Int): String = when (count) {
+        0 -> "Mover selecionados para pasta"
+        1 -> "Mover 1 gravação selecionada para pasta"
+        else -> "Mover $count gravações selecionadas para pasta"
     }
 
     fun trashChipDescription(count: Int): String = when (count) {

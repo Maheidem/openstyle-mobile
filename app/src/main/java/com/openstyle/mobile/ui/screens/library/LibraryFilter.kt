@@ -11,6 +11,8 @@ enum class LibraryFilter {
     STARRED,
 }
 
+const val UNASSIGNED_FOLDER_FILTER = "__openstyle_unassigned__"
+
 /**
  * Pure, non-destructive filter over library transcriptions.
  * Excludes trashed items and never mutates stored entities.
@@ -19,12 +21,21 @@ fun filterTranscriptions(
     items: List<TranscriptionEntity>,
     filter: LibraryFilter = LibraryFilter.ALL,
     selectedTag: String? = null,
+    selectedFolderId: String? = null,
+    folderNamesById: Map<String, String> = emptyMap(),
     searchQuery: String = "",
 ): List<TranscriptionEntity> {
     val normalizedTag = selectedTag?.let { TagCodec.normalize(it) }
     val needle = searchQuery.trim()
     return items.filter { item ->
         if (item.deletedAt != null) return@filter false
+
+        val matchesFolder = when (selectedFolderId) {
+            null -> true
+            UNASSIGNED_FOLDER_FILTER -> item.folderId.isNullOrBlank()
+            else -> item.folderId == selectedFolderId
+        }
+        if (!matchesFolder) return@filter false
 
         val matchesFilter = when (filter) {
             LibraryFilter.ALL -> true
@@ -46,8 +57,10 @@ fun filterTranscriptions(
         }
 
         if (needle.isNotEmpty()) {
+            val folderName = item.folderId?.let { folderNamesById[it] }.orEmpty()
             val matchesText = item.title.contains(needle, ignoreCase = true) ||
                 item.fullText.contains(needle, ignoreCase = true) ||
+                folderName.contains(needle, ignoreCase = true) ||
                 tags.any { it.contains(needle, ignoreCase = true) }
             if (!matchesText) return@filter false
         }

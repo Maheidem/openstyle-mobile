@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -87,4 +88,39 @@ interface TranscriptionDao {
 
     @Query("DELETE FROM transcriptions WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    // --- Folders / Collections ---
+
+    @Query("SELECT * FROM folders ORDER BY name COLLATE NOCASE ASC")
+    fun observeFolders(): Flow<List<FolderEntity>>
+
+    @Query("SELECT * FROM folders WHERE id = :id LIMIT 1")
+    suspend fun getFolderById(id: String): FolderEntity?
+
+    @Query("SELECT * FROM folders WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun findFolderByNameIgnoreCase(name: String): FolderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFolder(folder: FolderEntity)
+
+    @Update
+    suspend fun updateFolder(folder: FolderEntity)
+
+    @Query("DELETE FROM folders WHERE id = :folderId")
+    suspend fun deleteFolderById(folderId: String)
+
+    @Query("UPDATE transcriptions SET folderId = NULL, updatedAt = :updatedAt WHERE folderId = :folderId")
+    suspend fun unassignFolder(folderId: String, updatedAt: Long)
+
+    @Transaction
+    suspend fun deleteFolderAndUnassign(folderId: String, updatedAt: Long) {
+        unassignFolder(folderId = folderId, updatedAt = updatedAt)
+        deleteFolderById(folderId = folderId)
+    }
+
+    @Query("UPDATE transcriptions SET folderId = :folderId, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setFolderId(id: String, folderId: String?, updatedAt: Long)
+
+    @Query("UPDATE transcriptions SET folderId = :folderId, updatedAt = :updatedAt WHERE id IN (:ids)")
+    suspend fun setFolderIdForIds(ids: List<String>, folderId: String?, updatedAt: Long)
 }

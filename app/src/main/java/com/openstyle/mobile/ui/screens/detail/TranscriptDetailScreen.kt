@@ -60,6 +60,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -233,6 +234,18 @@ fun TranscriptDetailScreen(
     val allTranscriptions by remember {
         container.repository.observeAll()
     }.collectAsState(initial = emptyList())
+    val folders by remember {
+        container.repository.observeFolders()
+    }.collectAsState(initial = emptyList())
+    val folderCounts = remember(allTranscriptions) {
+        allTranscriptions.mapNotNull { it.folderId }.groupingBy { it }.eachCount()
+    }
+    val unassignedCount = remember(allTranscriptions) {
+        allTranscriptions.count { it.folderId == null }
+    }
+    val currentFolder = remember(entity?.folderId, folders) {
+        entity?.folderId?.let { id -> folders.firstOrNull { it.id == id } }
+    }
     val libraryTags = remember(allTranscriptions) {
         collectAvailableTags(allTranscriptions)
     }
@@ -296,6 +309,7 @@ fun TranscriptDetailScreen(
     var autoFollowEnabled by remember { mutableStateOf(initialAutoFollowEnabled) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameDraft by remember { mutableStateOf("") }
+    var showFolderAssignSheet by remember { mutableStateOf(false) }
     var showAddTagDialog by remember { mutableStateOf(false) }
     var tagDraft by remember { mutableStateOf("") }
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -679,6 +693,38 @@ fun TranscriptDetailScreen(
                                     showOverflowMenu = false
                                     renameDraft = current.title
                                     showRenameDialog = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (currentFolder != null) "Pasta: ${currentFolder.name}" else "Mover para pasta",
+                                        fontFamily = UrbanistFamily,
+                                        color = colors.foreground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
+                                        contentDescription = null,
+                                        tint = colors.foreground,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                modifier = Modifier.semantics {
+                                    role = Role.Button
+                                    contentDescription = if (currentFolder != null) {
+                                        "Trocar pasta da transcrição, atualmente em ${currentFolder.name}"
+                                    } else {
+                                        "Mover transcrição para pasta"
+                                    }
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    haptics.tick()
+                                    showFolderAssignSheet = true
                                 },
                             )
                             DropdownMenuItem(
@@ -1178,6 +1224,16 @@ fun TranscriptDetailScreen(
                                     contentDescription = null,
                                     tint = colors.mutedForeground.copy(alpha = 0.65f),
                                     modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            if (currentFolder != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                com.openstyle.mobile.ui.components.FolderInlineChip(
+                                    folder = currentFolder,
+                                    onClick = {
+                                        haptics.tick()
+                                        showFolderAssignSheet = true
+                                    },
                                 )
                             }
                             Spacer(modifier = Modifier.height(14.dp))
@@ -1796,6 +1852,56 @@ fun TranscriptDetailScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                 }
             }
+        }
+    }
+
+    if (showFolderAssignSheet) {
+        val current = entity
+        if (current != null) {
+            com.openstyle.mobile.ui.components.FolderPickerSheet(
+                mode = com.openstyle.mobile.ui.components.FolderSheetMode.ASSIGN,
+                folders = folders,
+                folderCounts = folderCounts,
+                totalActiveCount = allTranscriptions.size,
+                unassignedCount = unassignedCount,
+                selectedFolderId = current.folderId,
+                onSelectFolder = { chosenFolderId ->
+                    showFolderAssignSheet = false
+                    scope.launch {
+                        container.repository.setTranscriptionFolder(current.id, chosenFolderId)
+                        val msg = if (chosenFolderId == null) {
+                            "Removido da pasta."
+                        } else {
+                            val name = folders.firstOrNull { it.id == chosenFolderId }?.name ?: "pasta"
+                            "Movido para \"$name\"."
+                        }
+                        snackbarHostState.showSnackbar(msg)
+                    }
+                },
+                onCreateFolder = { name, colorKey ->
+                    showFolderAssignSheet = false
+                    scope.launch {
+                        val created = container.repository.createFolder(name, colorKey)
+                        if (created != null) {
+                            container.repository.setTranscriptionFolder(current.id, created.id)
+                            snackbarHostState.showSnackbar("Movido para \"${created.name}\".")
+                        }
+                    }
+                },
+                onUpdateFolder = { folderId, newName, newColorKey ->
+                    scope.launch {
+                        container.repository.updateFolder(folderId, newName, newColorKey)
+                        snackbarHostState.showSnackbar("Pasta atualizada.")
+                    }
+                },
+                onDeleteFolder = { folderId ->
+                    scope.launch {
+                        container.repository.deleteFolder(folderId)
+                        snackbarHostState.showSnackbar("Pasta excluída. Suas gravações foram mantidas.")
+                    }
+                },
+                onDismiss = { showFolderAssignSheet = false },
+            )
         }
     }
 

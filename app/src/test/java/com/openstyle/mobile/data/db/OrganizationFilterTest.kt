@@ -139,6 +139,46 @@ class OrganizationFilterTest {
             rows.value = rows.value - id
             deleteSegmentsFor(id)
         }
+
+        private val folders = MutableStateFlow<Map<String, FolderEntity>>(emptyMap())
+
+        override fun observeFolders(): Flow<List<FolderEntity>> =
+            folders.map { it.values.sortedBy { f -> f.name.lowercase() } }
+
+        override suspend fun getFolderById(id: String): FolderEntity? = folders.value[id]
+
+        override suspend fun findFolderByNameIgnoreCase(name: String): FolderEntity? =
+            folders.value.values.firstOrNull { it.name.equals(name, ignoreCase = true) }
+
+        override suspend fun insertFolder(folder: FolderEntity) {
+            folders.value = folders.value + (folder.id to folder)
+        }
+
+        override suspend fun updateFolder(folder: FolderEntity) {
+            folders.value = folders.value + (folder.id to folder)
+        }
+
+        override suspend fun deleteFolderById(folderId: String) {
+            folders.value = folders.value - folderId
+        }
+
+        override suspend fun unassignFolder(folderId: String, updatedAt: Long) {
+            rows.value = rows.value.mapValues { (_, v) ->
+                if (v.folderId == folderId) v.copy(folderId = null, updatedAt = updatedAt) else v
+            }
+        }
+
+        override suspend fun setFolderId(id: String, folderId: String?, updatedAt: Long) {
+            val cur = rows.value[id] ?: return
+            rows.value = rows.value + (id to cur.copy(folderId = folderId, updatedAt = updatedAt))
+        }
+
+        override suspend fun setFolderIdForIds(ids: List<String>, folderId: String?, updatedAt: Long) {
+            val set = ids.toSet()
+            rows.value = rows.value.mapValues { (k, v) ->
+                if (k in set) v.copy(folderId = folderId, updatedAt = updatedAt) else v
+            }
+        }
     }
 
     @Test

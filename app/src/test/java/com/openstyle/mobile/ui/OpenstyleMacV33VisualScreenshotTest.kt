@@ -37,6 +37,7 @@ import com.openstyle.mobile.asr.WordTimestamp
 import com.openstyle.mobile.audio.LivePartialDraft
 import com.openstyle.mobile.audio.PlaybackState
 import com.openstyle.mobile.audio.WaveformEnvelope
+import com.openstyle.mobile.data.db.FolderColorKey
 import com.openstyle.mobile.data.db.SpeakerNameCodec
 import com.openstyle.mobile.data.db.TranscriptionSource
 import com.openstyle.mobile.data.db.TranscriptionStatus
@@ -150,10 +151,13 @@ class OpenstyleMacV33VisualScreenshotTest {
                 )
             }
             val detailSaved = container.repository.getById(detailId)!!
+            val workFolder = container.repository.createFolder("Trabalho", FolderColorKey.INDIGO)!!
+            container.repository.createFolder("Estudos", FolderColorKey.TEAL)
             container.repository.update(
                 detailSaved.copy(
                     durationMs = 3_288_512L,
                     rtf = 0.86,
+                    folderId = workFolder.id,
                 ),
             )
 

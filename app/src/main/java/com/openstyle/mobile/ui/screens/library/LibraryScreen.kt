@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -78,13 +79,17 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openstyle.mobile.AppContainer
+import com.openstyle.mobile.data.db.FolderEntity
 import com.openstyle.mobile.data.db.TagCodec
 import com.openstyle.mobile.data.db.TranscriptionEntity
 import com.openstyle.mobile.data.db.TranscriptionRepository
@@ -98,6 +103,9 @@ import com.openstyle.mobile.ui.components.DashedEmptyState
 import com.openstyle.mobile.ui.components.EditorialButton
 import com.openstyle.mobile.ui.components.EditorialButtonStyle
 import com.openstyle.mobile.ui.components.EditorialCard
+import com.openstyle.mobile.ui.components.FolderFilterPill
+import com.openstyle.mobile.ui.components.FolderPickerSheet
+import com.openstyle.mobile.ui.components.FolderSheetMode
 import com.openstyle.mobile.ui.components.LiveEqualizer
 import com.openstyle.mobile.ui.components.EditorialProgressBar
 import com.openstyle.mobile.ui.components.LiveBadge
@@ -106,6 +114,7 @@ import com.openstyle.mobile.ui.components.NeutralBadge
 import com.openstyle.mobile.ui.components.OpenstyleBrandMark
 import com.openstyle.mobile.ui.components.PageHeader
 import com.openstyle.mobile.ui.components.PassiveBadge
+import com.openstyle.mobile.ui.components.folderColorForWire
 import com.openstyle.mobile.ui.components.formatDurationMs
 import com.openstyle.mobile.ui.components.rememberOpenstyleHaptics
 import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
@@ -134,6 +143,9 @@ fun LibraryScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
     var selectedTag by remember { mutableStateOf<String?>(null) }
+    var selectedFolderId by remember { mutableStateOf<String?>(null) }
+    var showFolderFilterSheet by remember { mutableStateOf(false) }
+    var showBulkMoveSheet by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateListOf<String>() }
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -151,6 +163,26 @@ fun LibraryScreen(
     val trashedTranscriptions by remember {
         container.repository.observeTrashed()
     }.collectAsState(initial = emptyList())
+
+    val folders by remember {
+        container.repository.observeFolders()
+    }.collectAsState(initial = emptyList())
+    val folderById = remember(folders) { folders.associateBy { it.id } }
+    val folderNamesById = remember(folders) { folders.associate { it.id to it.name } }
+    val folderCounts = remember(transcriptions) {
+        transcriptions.mapNotNull { it.folderId }.groupingBy { it }.eachCount()
+    }
+    val unassignedCount = remember(transcriptions) {
+        transcriptions.count { it.folderId == null }
+    }
+    LaunchedEffect(folderById, selectedFolderId) {
+        val current = selectedFolderId
+        if (current != null && current != UNASSIGNED_FOLDER_FILTER && current !in folderById) {
+            selectedFolderId = null
+        }
+    }
+    val activeFolder = selectedFolderId?.let { folderById[it] }
+    val isUnassignedFilter = selectedFolderId == UNASSIGNED_FOLDER_FILTER
 
     val liveState by container.liveRecorder.state.collectAsState()
     val settings by container.preferences.settingsFlow.collectAsState(
@@ -175,23 +207,27 @@ fun LibraryScreen(
         }
     }
 
-    val searchMatched = remember(transcriptions, searchQuery) {
+    val searchMatched = remember(transcriptions, searchQuery, selectedFolderId, folderNamesById) {
         filterTranscriptions(
             items = transcriptions,
             filter = LibraryFilter.ALL,
             selectedTag = null,
             searchQuery = searchQuery,
+            selectedFolderId = selectedFolderId,
+            folderNamesById = folderNamesById,
         )
     }
     val liveCount = searchMatched.count { it.source == TranscriptionSource.LIVE }
     val importedCount = searchMatched.count { it.source != TranscriptionSource.LIVE }
     val starredCount = searchMatched.count { it.isStarred }
-    val filteredTranscriptions = remember(transcriptions, selectedFilter, selectedTag, searchQuery) {
+    val filteredTranscriptions = remember(transcriptions, selectedFilter, selectedTag, searchQuery, selectedFolderId, folderNamesById) {
         filterTranscriptions(
             items = transcriptions,
             filter = selectedFilter,
             selectedTag = selectedTag,
             searchQuery = searchQuery,
+            selectedFolderId = selectedFolderId,
+            folderNamesById = folderNamesById,
         )
     }
 
@@ -427,24 +463,44 @@ fun LibraryScreen(
                                 },
                             )
                         }
-                        IconButton(
-                            onClick = {
-                                haptics.tick()
-                                if (allSelected) {
-                                    selectedIds.clear()
-                                } else {
-                                    selectedIds.clear()
-                                    selectedIds.addAll(selectableIds)
-                                }
-                            },
-                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.SelectAll,
-                                contentDescription = AccessibilityLabels.selectionToggleAllDescription(allSelected),
-                                tint = colors.foreground,
-                                modifier = Modifier.size(20.dp),
-                            )
+                            IconButton(
+                                onClick = {
+                                    haptics.tick()
+                                    showBulkMoveSheet = true
+                                },
+                                enabled = selectedIds.isNotEmpty(),
+                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
+                                    contentDescription = AccessibilityLabels.selectionMoveActionDescription(selectedIds.size),
+                                    tint = if (selectedIds.isNotEmpty()) colors.foreground else colors.mutedForeground.copy(alpha = 0.4f),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    haptics.tick()
+                                    if (allSelected) {
+                                        selectedIds.clear()
+                                    } else {
+                                        selectedIds.clear()
+                                        selectedIds.addAll(selectableIds)
+                                    }
+                                },
+                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SelectAll,
+                                    contentDescription = AccessibilityLabels.selectionToggleAllDescription(allSelected),
+                                    tint = colors.foreground,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 } else {
@@ -543,15 +599,32 @@ fun LibraryScreen(
                             letterSpacing = (-0.64).sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.CenterVertically),
                         )
-                        if (trashedTranscriptions.isNotEmpty()) {
-                            TrashHeaderChip(
-                                count = trashedTranscriptions.size,
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FolderFilterPill(
+                                selectedFolder = activeFolder,
+                                isUnassignedSelected = isUnassignedFilter,
+                                filteredCount = if (selectedFolderId != null) searchMatched.size else null,
+                                totalFoldersCount = folders.size,
                                 onClick = {
                                     haptics.tick()
-                                    showTrashSheet = true
+                                    showFolderFilterSheet = true
                                 },
                             )
+                            if (trashedTranscriptions.isNotEmpty()) {
+                                TrashHeaderChip(
+                                    count = trashedTranscriptions.size,
+                                    onClick = {
+                                        haptics.tick()
+                                        showTrashSheet = true
+                                    },
+                                )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(5.dp))
@@ -586,7 +659,7 @@ fun LibraryScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Buscar por título ou palavra transcrita...",
+                                text = "Buscar por título, texto ou pasta...",
                                 color = colors.mutedForeground,
                                 fontFamily = UrbanistFamily,
                                 fontSize = 14.sp,
@@ -607,7 +680,7 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .semantics {
-                                    contentDescription = "Buscar gravações por título ou palavra transcrita"
+                                    contentDescription = "Buscar gravações por título, texto ou pasta"
                                 },
                         )
                     }
@@ -658,7 +731,7 @@ fun LibraryScreen(
                 }
             }
 
-            if (transcriptions.isNotEmpty() || selectedFilter != LibraryFilter.ALL || selectedTag != null) {
+            if (transcriptions.isNotEmpty() || selectedFilter != LibraryFilter.ALL || selectedTag != null || selectedFolderId != null) {
                 item(key = "filter_pills") {
                     Row(
                         modifier = Modifier
@@ -819,7 +892,7 @@ fun LibraryScreen(
                 item(key = "empty_list") {
                     DashedEmptyState {
                         MonoEyebrow(
-                            if (searchQuery.isBlank() && selectedFilter == LibraryFilter.ALL && selectedTag == null) {
+                            if (searchQuery.isBlank() && selectedFilter == LibraryFilter.ALL && selectedTag == null && selectedFolderId == null) {
                                 "NENHUMA TRANSCRIÇÃO"
                             } else {
                                 "SEM RESULTADOS"
@@ -829,6 +902,8 @@ fun LibraryScreen(
                         Text(
                             text = when {
                                 searchQuery.isNotBlank() -> "Nenhum trecho encontrado para \"$searchQuery\"."
+                                activeFolder != null -> "Nenhuma gravação na pasta \"${activeFolder.name}\"."
+                                isUnassignedFilter -> "Nenhuma gravação sem pasta encontrada."
                                 selectedTag != null -> "Nenhuma gravação encontrada com a tag #$selectedTag."
                                 selectedFilter == LibraryFilter.STARRED -> "Nenhuma gravação favorita encontrada."
                                 selectedFilter == LibraryFilter.LIVE -> "Nenhuma gravação ao vivo encontrada."
@@ -840,10 +915,31 @@ fun LibraryScreen(
                             color = colors.mutedForeground,
                             textAlign = TextAlign.Center,
                         )
+                        if (selectedFolderId != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            TextButton(
+                                onClick = {
+                                    haptics.tick()
+                                    selectedFolderId = null
+                                },
+                            ) {
+                                Text(
+                                    text = "Mostrar todas as pastas",
+                                    fontFamily = UrbanistFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.accentPassiveInk,
+                                )
+                            }
+                        }
                     }
                 }
             } else {
                 item(key = "section_label") {
+                    val sectionLabel = when {
+                        activeFolder != null -> "RECENTES · ${activeFolder.name.uppercase(Locale("pt", "BR"))}"
+                        isUnassignedFilter -> "RECENTES · SEM PASTA"
+                        else -> "RECENTES"
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -851,13 +947,18 @@ fun LibraryScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        MonoEyebrow("RECENTES")
+                        MonoEyebrow(
+                            text = sectionLabel,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         MonoEyebrow("${filteredTranscriptions.size} ${if (filteredTranscriptions.size == 1) "ITEM" else "ITENS"}")
                     }
                 }
                 items(filteredTranscriptions, key = { it.id }) { item ->
                     TranscriptionListCard(
                         item = item,
+                        folder = item.folderId?.let { folderById[it] },
                         selectionMode = selectionMode,
                         selected = item.id in selectedIds,
                         onToggleStar = {
@@ -1061,6 +1162,108 @@ fun LibraryScreen(
                     Text("Cancelar", color = colors.mutedForeground)
                 }
             },
+        )
+    }
+
+    if (showFolderFilterSheet) {
+        FolderPickerSheet(
+            mode = FolderSheetMode.FILTER,
+            folders = folders,
+            folderCounts = folderCounts,
+            totalActiveCount = transcriptions.size,
+            unassignedCount = unassignedCount,
+            selectedFolderId = selectedFolderId,
+            onSelectFolder = { chosen ->
+                selectedFolderId = chosen
+                showFolderFilterSheet = false
+            },
+            onCreateFolder = { name, colorKey ->
+                scope.launch {
+                    val created = container.repository.createFolder(name, colorKey)
+                    if (created != null) {
+                        snackbarHostState.showSnackbar("Pasta \"${created.name}\" criada.")
+                    }
+                }
+            },
+            onUpdateFolder = { folderId, newName, newColorKey ->
+                scope.launch {
+                    container.repository.updateFolder(folderId, newName, newColorKey)
+                    snackbarHostState.showSnackbar("Pasta atualizada.")
+                }
+            },
+            onDeleteFolder = { folderId ->
+                if (selectedFolderId == folderId) {
+                    selectedFolderId = null
+                }
+                scope.launch {
+                    container.repository.deleteFolder(folderId)
+                    snackbarHostState.showSnackbar("Pasta excluída. Suas gravações foram mantidas.")
+                }
+            },
+            onDismiss = { showFolderFilterSheet = false },
+        )
+    }
+
+    if (showBulkMoveSheet) {
+        val idsSnapshot = selectedIds.toList()
+        FolderPickerSheet(
+            mode = FolderSheetMode.ASSIGN,
+            folders = folders,
+            folderCounts = folderCounts,
+            totalActiveCount = transcriptions.size,
+            unassignedCount = unassignedCount,
+            selectedFolderId = null,
+            subtitleEyebrow = if (idsSnapshot.size == 1) "1 SELECIONADO" else "${idsSnapshot.size} SELECIONADOS",
+            onSelectFolder = { chosenFolderId ->
+                showBulkMoveSheet = false
+                exitSelection()
+                scope.launch {
+                    container.repository.setTranscriptionsFolder(idsSnapshot, chosenFolderId)
+                    val msg = if (chosenFolderId == null) {
+                        if (idsSnapshot.size == 1) "1 gravação removida da pasta." else "${idsSnapshot.size} gravações removidas da pasta."
+                    } else {
+                        val folderName = folderById[chosenFolderId]?.name ?: "pasta"
+                        if (idsSnapshot.size == 1) {
+                            "Movido para \"$folderName\"."
+                        } else {
+                            "${idsSnapshot.size} gravações movidas para \"$folderName\"."
+                        }
+                    }
+                    snackbarHostState.showSnackbar(msg)
+                }
+            },
+            onCreateFolder = { name, colorKey ->
+                showBulkMoveSheet = false
+                exitSelection()
+                scope.launch {
+                    val created = container.repository.createFolder(name, colorKey)
+                    if (created != null) {
+                        container.repository.setTranscriptionsFolder(idsSnapshot, created.id)
+                        val msg = if (idsSnapshot.size == 1) {
+                            "Movido para \"${created.name}\"."
+                        } else {
+                            "${idsSnapshot.size} gravações movidas para \"${created.name}\"."
+                        }
+                        snackbarHostState.showSnackbar(msg)
+                    }
+                }
+            },
+            onUpdateFolder = { folderId, newName, newColorKey ->
+                scope.launch {
+                    container.repository.updateFolder(folderId, newName, newColorKey)
+                    snackbarHostState.showSnackbar("Pasta atualizada.")
+                }
+            },
+            onDeleteFolder = { folderId ->
+                if (selectedFolderId == folderId) {
+                    selectedFolderId = null
+                }
+                scope.launch {
+                    container.repository.deleteFolder(folderId)
+                    snackbarHostState.showSnackbar("Pasta excluída. Suas gravações foram mantidas.")
+                }
+            },
+            onDismiss = { showBulkMoveSheet = false },
         )
     }
 }
@@ -1286,6 +1489,7 @@ private fun computeTrashDaysRemaining(
 @Composable
 private fun TranscriptionListCard(
     item: TranscriptionEntity,
+    folder: FolderEntity? = null,
     selectionMode: Boolean,
     selected: Boolean,
     onToggleStar: () -> Unit,
@@ -1308,9 +1512,11 @@ private fun TranscriptionListCard(
     val cleanMetaLine = remember(sourceLabel, durationLabel, dateLabel) {
         listOfNotNull(sourceLabel, durationLabel, dateLabel).joinToString(" · ")
     }
+    val folderColor = folder?.let { folderColorForWire(it.colorKey, colors) }
     val cardDescription = remember(
         item.title,
         durationLabel,
+        folder?.name,
         item.isStarred,
         selectionMode,
         selected,
@@ -1322,6 +1528,7 @@ private fun TranscriptionListCard(
             tags = emptyList(),
             inSelectionMode = selectionMode,
             isSelected = selected,
+            folderName = folder?.name,
         )
     }
 
@@ -1378,17 +1585,48 @@ private fun TranscriptionListCard(
                 when {
                     isLiveActive -> LiveBadge(text = "AO VIVO", showDot = true)
                     isInProgress -> PassiveBadge(text = sourceLabel, showDot = true)
-                    else -> Text(
-                        text = cleanMetaLine,
-                        color = colors.mutedForeground,
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        letterSpacing = 0.6.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    else -> FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = cleanMetaLine,
+                            color = colors.mutedForeground,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            letterSpacing = 0.6.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                        )
+                        if (folder != null && folderColor != null) {
+                            Row(
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(folderColor),
+                                )
+                                Text(
+                                    text = folder.name.uppercase(Locale("pt", "BR")),
+                                    color = folderColor,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    letterSpacing = 0.6.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
             }
             IconButton(
@@ -1481,5 +1719,5 @@ private fun TranscriptionListCard(
 
 private fun formatRelativeDate(epochMs: Long): String {
     val fmt = SimpleDateFormat("dd MMM · HH:mm", Locale("pt", "BR"))
-    return fmt.format(Date(epochMs)).uppercase(Locale("pt", "BR"))
+    return fmt.format(Date(epochMs)).replace(".", "").uppercase(Locale("pt", "BR"))
 }

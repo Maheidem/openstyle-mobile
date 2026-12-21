@@ -13,6 +13,8 @@ class TranscriptionRepository(
 
     fun observeTrashed(): Flow<List<TranscriptionEntity>> = dao.observeTrashed()
 
+    fun observeFolders(): Flow<List<FolderEntity>> = dao.observeFolders()
+
     fun observeById(id: String): Flow<TranscriptionEntity?> = dao.observeById(id)
 
     fun observeSegments(id: String): Flow<List<TranscriptSegmentEntity>> = dao.observeSegments(id)
@@ -75,6 +77,70 @@ class TranscriptionRepository(
     ) {
         val encoded = TagCodec.encode(tags)
         dao.updateTags(id = id, tagsJson = encoded, updatedAt = updatedAt)
+    }
+
+    suspend fun createFolder(
+        name: String,
+        colorKey: FolderColorKey = FolderColorKey.INDIGO,
+        id: String = UUID.randomUUID().toString(),
+        nowMs: Long = System.currentTimeMillis(),
+    ): FolderEntity? {
+        val clean = sanitizeFolderName(name) ?: return null
+        val existing = dao.findFolderByNameIgnoreCase(clean)
+        if (existing != null) return existing
+        val folder = FolderEntity(
+            id = id,
+            name = clean,
+            colorKey = colorKey.wireKey,
+            createdAt = nowMs,
+            updatedAt = nowMs,
+        )
+        dao.insertFolder(folder)
+        return folder
+    }
+
+    suspend fun updateFolder(
+        folderId: String,
+        newName: String,
+        newColorKey: FolderColorKey,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val cur = dao.getFolderById(folderId) ?: return false
+        val clean = sanitizeFolderName(newName) ?: return false
+        val collision = dao.findFolderByNameIgnoreCase(clean)
+        if (collision != null && collision.id != folderId) return false
+        dao.updateFolder(
+            cur.copy(
+                name = clean,
+                colorKey = newColorKey.wireKey,
+                updatedAt = nowMs,
+            ),
+        )
+        return true
+    }
+
+    suspend fun deleteFolder(
+        folderId: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        dao.deleteFolderAndUnassign(folderId = folderId, updatedAt = nowMs)
+    }
+
+    suspend fun setTranscriptionFolder(
+        transcriptionId: String,
+        folderId: String?,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
+        dao.setFolderId(id = transcriptionId, folderId = folderId, updatedAt = updatedAt)
+    }
+
+    suspend fun setTranscriptionsFolder(
+        transcriptionIds: List<String>,
+        folderId: String?,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
+        if (transcriptionIds.isEmpty()) return
+        dao.setFolderIdForIds(ids = transcriptionIds, folderId = folderId, updatedAt = updatedAt)
     }
 
     suspend fun getSegmentsOnce(transcriptionId: String): List<TranscriptSegmentEntity> =
@@ -252,6 +318,20 @@ class TranscriptionRepository(
     companion object {
         const val DEFAULT_TRASH_RETENTION_DAYS = 30
         const val MILLIS_PER_DAY = 86_400_000L
+        const val MAX_FOLDER_NAME_LENGTH = 40
+
+        /**
+         * Normalizes folder names (trims, collapses whitespace, strips '/' for future Desktop sync parity).
+         */
+        fun sanitizeFolderName(raw: String): String? {
+            val cleaned = raw
+                .replace("/", " ")
+                .trim()
+                .replace(Regex("\\s+"), " ")
+                .take(MAX_FOLDER_NAME_LENGTH)
+                .trim()
+            return cleaned.ifEmpty { null }
+        }
     }
 
     suspend fun recoverInterruptedOnStartup(): Int {
