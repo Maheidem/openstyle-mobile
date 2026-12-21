@@ -1,6 +1,6 @@
 # Openstyle Mobile (Android)
 
-[![Google Play](https://img.shields.io/badge/Google_Play-v1.3.0-111317?logo=google-play&logoColor=white)](https://play.google.com/store/apps/details?id=com.openstyle.mobile)
+[![Google Play](https://img.shields.io/badge/Google_Play-v1.4.0-111317?logo=google-play&logoColor=white)](https://play.google.com/store/apps/details?id=com.openstyle.mobile)
 [![GitHub Release](https://img.shields.io/github/v/release/Maheidem/openstyle-mobile?color=2563EB&label=APK%20Release)](https://github.com/Maheidem/openstyle-mobile/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-64748B)](LICENSE)
 
@@ -12,7 +12,7 @@ Companion project to [Openstyle Desktop (macOS)](https://github.com/Maheidem/ope
 
 ---
 
-## Install (v1.3.0)
+## Install (v1.4.0)
 
 ### Option 1 — Google Play Store (Recommended)
 
@@ -21,9 +21,9 @@ Openstyle Mobile is available worldwide on Google Play (`com.openstyle.mobile`):
 - **Google Play Store:** https://play.google.com/store/apps/details?id=com.openstyle.mobile
 - *(Optional)* Early beta builds via Closed Testing Alpha: https://play.google.com/apps/testing/com.openstyle.mobile
 
-### Option 2 — Direct Signed APK (`arm64-v8a`, Android 10+)
+### Option 2 — Direct Signed APK (`arm64-v8a`, Android 10+, ~7.9 MB)
 
-Download `openstyle-mobile-v1.3.0-arm64-v8a.apk` from [**GitHub Releases**](https://github.com/Maheidem/openstyle-mobile/releases/latest) (SHA-256 checksum included in `SHA256SUMS.txt`).
+Download `openstyle-mobile-v1.4.0-arm64-v8a.apk` from [**GitHub Releases**](https://github.com/Maheidem/openstyle-mobile/releases/latest) (SHA-256 checksum included in `SHA256SUMS.txt`).
 
 - **Auto-updates via [Obtainium](https://github.com/ImranR98/Obtainium):** add `https://github.com/Maheidem/openstyle-mobile` as a GitHub source.
 - **Hardware requirements:** Android 10+ (`minSdk 29`), 64-bit ARM (`arm64-v8a`), 6–12 GB RAM recommended (8+ GB for Cohere Transcribe 2.0 Full 2.1B; 6–8 GB devices can also run Nano or Q4).
@@ -34,6 +34,8 @@ Download `openstyle-mobile-v1.3.0-arm64-v8a.apk` from [**GitHub Releases**](http
 
 ## Highlights
 
+- **On-Demand Local Speaker Diarization (`Nemotron-3`)**: Identify speakers locally (`103.6 MB` GGUF, ~18× faster than real time) using Cohere's 10 ms word timestamps without touching punctuation or casing. Rename any speaker with one tap and export speaker-labeled `.txt`, `.md`, and `.srt` transcripts.
+- **Bluetooth & Microphone Routing**: Switch live between Built-in Mic, Wired/USB-C headsets, and Bluetooth SCO/BLE devices directly from Live Recording, Settings, and Openstyle Voice Keyboard (`Openstyle Voz`).
 - **Offline Voice Keyboard (`Openstyle Voz`)**: System-wide Android voice keyboard (`InputMethodService`) for dictating in any app 100% offline — live punctuated insertion, quick language switch, smart spacing, undo & hold-word backspace, adaptive Send/Return key, and a dedicated keyboard model selector (**Same as app / Cohere 2.0 Full / Nano**).
 - **Live Transcription (*as it happens*)**: Tap Record and watch punctuated text appear incrementally on a distraction-free stage with a continuous live waveform and soft italic draft highlight. Survives screen-off via `ForegroundService` (`microphone` + `dataSync`) and `PARTIAL_WAKE_LOCK`, plus a Home Screen **Record Widget** and **Quick Settings Tile**.
 - **Share from WhatsApp / Telegram / Voice Recorder**: Share `.opus`, `.ogg`, `.m4a`, `.mp3`, `.wav`, `.flac`, or `.aac` files directly to Openstyle via Android Share Sheet (`ACTION_SEND`). Decoded natively with Android `MediaExtractor` + `MediaCodec` + stateful anti-aliased resampler (zero FFmpeg bloat).
