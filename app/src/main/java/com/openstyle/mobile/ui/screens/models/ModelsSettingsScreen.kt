@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -46,6 +47,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.openstyle.mobile.AppContainer
+import com.openstyle.mobile.audio.AudioInputPreference
 import com.openstyle.mobile.data.prefs.ThemeMode
 import com.openstyle.mobile.data.prefs.UserSettings
 import com.openstyle.mobile.ime.VoiceImeController
@@ -71,6 +74,8 @@ import com.openstyle.mobile.model.ModelFamily
 import com.openstyle.mobile.model.ModelInstallState
 import com.openstyle.mobile.model.ModelSpec
 import com.openstyle.mobile.service.TranscriptionService
+import com.openstyle.mobile.ui.components.AudioInputPill
+import com.openstyle.mobile.ui.components.AudioInputSelectorSheet
 import com.openstyle.mobile.ui.components.EditorialButton
 import com.openstyle.mobile.ui.components.EditorialButtonStyle
 import com.openstyle.mobile.ui.components.EditorialCard
@@ -122,6 +127,11 @@ fun ModelsSettingsScreen(
 
     var diagnosticsExpanded by remember(initialDiagnosticsExpanded) {
         mutableStateOf(initialDiagnosticsExpanded)
+    }
+    var showAudioInputSheet by remember { mutableStateOf(false) }
+    val audioInputState by container.audioInputRouter.state.collectAsState()
+    LaunchedEffect(settings.preferredAudioInput) {
+        container.audioInputRouter.refreshDevices(settings.preferredAudioInput)
     }
 
     Scaffold(
@@ -294,6 +304,43 @@ fun ModelsSettingsScreen(
                                 checkedThumbColor = colors.background,
                                 checkedTrackColor = colors.foreground,
                             ),
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(thickness = 1.dp, color = colors.border)
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    MonoEyebrow("MICROFONE DE ENTRADA")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = AudioInputPreference.labelFor(settings.preferredAudioInput),
+                                fontFamily = UrbanistFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp,
+                                color = colors.foreground,
+                            )
+                            Text(
+                                text = "Ativo agora: ${audioInputState.activeLabel}",
+                                fontFamily = UrbanistFamily,
+                                fontSize = 12.sp,
+                                color = colors.mutedForeground,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        AudioInputPill(
+                            inputState = audioInputState,
+                            preferredMode = settings.preferredAudioInput,
+                            onClick = {
+                                container.audioInputRouter.refreshDevices(settings.preferredAudioInput)
+                                showAudioInputSheet = true
+                            },
                         )
                     }
 
@@ -578,6 +625,141 @@ fun ModelsSettingsScreen(
                 }
             }
 
+            item(key = "diarization_model") {
+                val diarSpec = ModelCatalog.nemotronDiarizer
+                val diarState = installStates[diarSpec.id] ?: ModelInstallState.NotInstalled
+                Spacer(modifier = Modifier.height(6.dp))
+                MonoEyebrow("DIARIZAÇÃO DE FALANTES (OPCIONAL)")
+                Spacer(modifier = Modifier.height(10.dp))
+                EditorialCard(padding = PaddingValues(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Groups,
+                                contentDescription = null,
+                                tint = colors.foreground,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = diarSpec.title,
+                                fontFamily = SpaceGroteskFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp,
+                                color = colors.foreground,
+                            )
+                        }
+                        when (diarState) {
+                            is ModelInstallState.Installed -> PassiveBadge("PRONTO", showDot = true)
+                            is ModelInstallState.Downloading,
+                            is ModelInstallState.Verifying -> PassiveBadge("BAIXANDO")
+                            else -> NeutralBadge(ModelCatalog.formatBytes(diarSpec.expectedSizeBytes))
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = diarSpec.description,
+                        fontFamily = UrbanistFamily,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = colors.mutedForeground,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    when (diarState) {
+                        is ModelInstallState.Downloading -> {
+                            val pct = (diarState.progress * 100f).toInt().coerceIn(0, 100)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                MonoEyebrow(
+                                    "${ModelCatalog.formatBytes(diarState.downloadedBytes)} / ${ModelCatalog.formatBytes(diarState.totalBytes)}",
+                                    color = colors.accentPassiveInk,
+                                )
+                                MonoEyebrow("$pct%", color = colors.accentPassiveInk)
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            EditorialProgressBar(progress = diarState.progress)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            EditorialButton(
+                                text = "Cancelar download",
+                                onClick = { TranscriptionService.cancelModelDownload(context, diarSpec.id) },
+                                style = EditorialButtonStyle.DESTRUCTIVE_OUTLINE,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        is ModelInstallState.Verifying -> {
+                            MonoEyebrow("VERIFICANDO SHA-256...", color = colors.accentPassiveInk)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            EditorialProgressBar(progress = 0.96f)
+                        }
+
+                        is ModelInstallState.Installed -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${ModelCatalog.formatBytes(diarState.sizeBytes)} · Use “Identificar falantes” no menu da gravação.",
+                                    fontFamily = UrbanistFamily,
+                                    fontSize = 12.5.sp,
+                                    color = colors.mutedForeground,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                EditorialButton(
+                                    text = "Remover",
+                                    onClick = {
+                                        scope.launch {
+                                            container.modelDownloader.deleteModel(diarSpec.id)
+                                        }
+                                    },
+                                    style = EditorialButtonStyle.DESTRUCTIVE_OUTLINE,
+                                )
+                            }
+                        }
+
+                        is ModelInstallState.Failed -> {
+                            Text(
+                                text = diarState.message,
+                                fontFamily = UrbanistFamily,
+                                fontSize = 12.5.sp,
+                                color = colors.destructive,
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            EditorialButton(
+                                text = "Tentar baixar novamente",
+                                onClick = { TranscriptionService.startModelDownload(context, diarSpec.id) },
+                                style = EditorialButtonStyle.PRIMARY,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        ModelInstallState.NotInstalled -> {
+                            EditorialButton(
+                                text = "Baixar (${ModelCatalog.formatBytes(diarSpec.expectedSizeBytes)})",
+                                onClick = { TranscriptionService.startModelDownload(context, diarSpec.id) },
+                                style = EditorialButtonStyle.OUTLINE,
+                                modifier = Modifier.fillMaxWidth(),
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
             item(key = "advanced_diagnostics") {
                 Spacer(modifier = Modifier.height(4.dp))
                 EditorialCard(padding = PaddingValues(16.dp)) {
@@ -751,6 +933,23 @@ fun ModelsSettingsScreen(
             item(key = "end_pad") { Spacer(modifier = Modifier.height(16.dp)) }
         }
         }
+    }
+
+    if (showAudioInputSheet) {
+        AudioInputSelectorSheet(
+            inputState = audioInputState,
+            preferredMode = settings.preferredAudioInput,
+            onSelectMode = { mode ->
+                scope.launch {
+                    container.preferences.setPreferredAudioInput(mode)
+                    container.audioInputRouter.refreshDevices(mode)
+                }
+            },
+            onBluetoothPermissionResult = {
+                container.audioInputRouter.refreshDevices(settings.preferredAudioInput)
+            },
+            onDismiss = { showAudioInputSheet = false },
+        )
     }
 }
 

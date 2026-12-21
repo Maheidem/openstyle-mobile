@@ -6,6 +6,8 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import com.openstyle.mobile.asr.AsrEngineManager
 import com.openstyle.mobile.asr.ChunkedTranscriber
+import com.openstyle.mobile.audio.AudioInputPreference
+import com.openstyle.mobile.audio.AudioInputRouter
 import com.openstyle.mobile.audio.LiveRecorder
 import com.openstyle.mobile.audio.OnlineUtteranceDetector
 import com.openstyle.mobile.audio.PartialUtteranceSnapshot
@@ -77,6 +79,7 @@ class VoiceImeController(
     private val asrEngineManager: AsrEngineManager,
     private val modelDownloader: ModelDownloader,
     private val liveRecorder: LiveRecorder,
+    private val audioInputRouter: AudioInputRouter? = null,
 ) {
     private val _state = MutableStateFlow(VoiceImeUiState())
     val state: StateFlow<VoiceImeUiState> = _state.asStateFlow()
@@ -136,6 +139,7 @@ class VoiceImeController(
         language: String,
         cleanStyle: Boolean,
         threads: Int,
+        preferredAudioInput: String = AudioInputPreference.AUTO,
         onPartialText: (String) -> Unit,
         onCommitText: (String) -> Unit,
         onSessionEnded: (committedAny: Boolean) -> Unit,
@@ -171,6 +175,7 @@ class VoiceImeController(
 
         sessionJob = scope.launch(Dispatchers.IO) {
             var audioRecord: AudioRecord? = null
+            var audioRouteHandle: AudioInputRouter.AudioRouteHandle? = null
             var committedAny = false
             val finalChannel = Channel<UtteranceSlice>(Channel.UNLIMITED)
             val partialChannel = Channel<PartialUtteranceSnapshot>(Channel.CONFLATED)
@@ -307,6 +312,7 @@ class VoiceImeController(
                 )
 
                 val rec = audioRecord!!
+                audioRouteHandle = audioInputRouter?.applyRoute(rec, preferredAudioInput)
                 rec.startRecording()
                 _state.update {
                     it.copy(
@@ -386,6 +392,7 @@ class VoiceImeController(
                     )
                 }
             } finally {
+                runCatching { audioRouteHandle?.close() }
                 runCatching { audioRecord?.release() }
                 sessionActive.set(false)
                 stopRequested.set(false)

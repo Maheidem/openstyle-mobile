@@ -101,6 +101,10 @@ const colorBindings = [
   ["starAccent", tokens.color.feedback.starAccent],
   ["darkCapsuleBg", tokens.color.neutral.darkCapsuleBg],
   ["darkCapsuleInk", tokens.color.neutral.darkCapsuleInk],
+  ["speaker1", tokens.color.speaker.speaker1],
+  ["speaker2", tokens.color.speaker.speaker2],
+  ["speaker3", tokens.color.speaker.speaker3],
+  ["speaker4", tokens.color.speaker.speaker4],
 ];
 
 for (const [field, tok] of colorBindings) {
@@ -154,6 +158,10 @@ const pairs = [
   ["focus.ink on surface", c.focus.ink, c.neutral.surface, 4.5],
   ["live.signal on surface", c.live.signal, c.neutral.surface, 4.5],
   ["destructive on surface", c.feedback.destructive, c.neutral.surface, 4.5],
+  ["speaker1 on surface", c.speaker.speaker1, c.neutral.surface, 4.5],
+  ["speaker2 on surface", c.speaker.speaker2, c.neutral.surface, 4.5],
+  ["speaker3 on surface", c.speaker.speaker3, c.neutral.surface, 4.5],
+  ["speaker4 on surface", c.speaker.speaker4, c.neutral.surface, 4.5],
 ];
 for (const mode of ["light", "dark"]) {
   for (const [label, fg, bg, min] of pairs) {

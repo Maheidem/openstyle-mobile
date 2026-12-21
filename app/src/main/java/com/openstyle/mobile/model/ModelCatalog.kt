@@ -35,6 +35,7 @@ data class ModelSpec(
             ModelCatalog.ID_COHERE_Q4_K_M -> "COHERE 2.0 · Q4"
             ModelCatalog.ID_COHERE_Q5_K_M -> "COHERE 2.0 · Q5"
             ModelCatalog.ID_SILERO_VAD -> "SILERO VAD v6.2"
+            ModelCatalog.ID_NEMOTRON_DIARIZER -> "NEMOTRON DIARIZER"
             else -> title.uppercase(Locale.US)
         }
 
@@ -46,6 +47,7 @@ data class ModelSpec(
             ModelCatalog.ID_COHERE_Q4_K_M -> "COHERE 2.0 (Q4_K_M)"
             ModelCatalog.ID_COHERE_Q5_K_M -> "COHERE 2.0 (Q5_K_M)"
             ModelCatalog.ID_SILERO_VAD -> "SILERO VAD v6.2"
+            ModelCatalog.ID_NEMOTRON_DIARIZER -> "NEMOTRON-3 DIARIZATION (Q8_0)"
             else -> "$title ($quantizationCode)"
         }
 }
@@ -75,6 +77,7 @@ object ModelCatalog {
     const val ID_COHERE_NANO_Q8_0 = "cohere-2.0-nano-q8_0"
     const val ID_COHERE_Q5_K_M = "cohere-2.0-q5_k_m"
     const val ID_SILERO_VAD = "silero-vad-v6.2"
+    const val ID_NEMOTRON_DIARIZER = "nemotron-3-diarization-q8_0"
 
     const val FAMILY_ID_COHERE_2 = "family-cohere-2.0"
     const val FAMILY_ID_COHERE_NANO = "family-cohere-2.0-nano"
@@ -96,6 +99,25 @@ object ModelCatalog {
         isHelper = true,
         quantizationCode = "F32",
         variantTitle = "F32",
+    )
+
+    val nemotronDiarizer = ModelSpec(
+        id = ID_NEMOTRON_DIARIZER,
+        title = "Nemotron-3 Diarization",
+        subtitle = "Identificador de falantes · Até 8 vozes",
+        badge = "DIARIZAÇÃO OPCIONAL",
+        description = "Separa quem falou o quê sob demanda usando os timestamps de 10 ms. Baixado apenas quando você quiser identificar falantes.",
+        fileName = "Nemotron-3-Diarization-Q8_0.gguf",
+        downloadUrl = "https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf/resolve/main/Nemotron-3-Diarization-Q8_0.gguf",
+        expectedSizeBytes = 108_664_384L,
+        sha256 = "8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028",
+        minRamGb = 6,
+        recommendedMinRamGb = 8,
+        qualityDots = 5,
+        speedDots = 5,
+        isHelper = true,
+        quantizationCode = "Q8_0",
+        variantTitle = "Padrão · Q8_0",
     )
 
     val asrModels: List<ModelSpec> = listOf(
@@ -203,7 +225,7 @@ object ModelCatalog {
         ),
     )
 
-    val allModels: List<ModelSpec> = asrModels + sileroVad
+    val allModels: List<ModelSpec> = asrModels + sileroVad + nemotronDiarizer
 
     fun findById(id: String): ModelSpec? = allModels.firstOrNull { it.id == id }
 

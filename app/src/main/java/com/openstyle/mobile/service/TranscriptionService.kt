@@ -21,6 +21,8 @@ import com.openstyle.mobile.OpenstyleApp
 import com.openstyle.mobile.R
 import com.openstyle.mobile.asr.ChunkStatus
 import com.openstyle.mobile.asr.ChunkedTranscriber
+import com.openstyle.mobile.asr.SpeakerDiarizationAssigner
+import com.openstyle.mobile.asr.WavReader
 import com.openstyle.mobile.audio.AudioDecoder
 import com.openstyle.mobile.data.db.TranscriptionStatus
 import com.openstyle.mobile.model.ModelCatalog
@@ -34,6 +36,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
@@ -62,6 +67,10 @@ class TranscriptionService : Service() {
             val modelId: String,
             val language: String,
             val cleanStyle: Boolean,
+        ) : FileWorkItem
+
+        data class Diarize(
+            override val transcriptionId: String,
         ) : FileWorkItem
     }
 
@@ -207,6 +216,23 @@ class TranscriptionService : Service() {
                 jobQueue.trySend(FileWorkItem.Retranscribe(id, modelId, language, cleanStyle))
             }
 
+            ACTION_DIARIZE -> {
+                val id = intent.getStringExtra(EXTRA_TRANSCRIPTION_ID) ?: return START_NOT_STICKY
+                startForegroundWithType(
+                    notification = buildNotification(
+                        title = "Identificando falantes",
+                        text = "Preparando Nemotron-3 Diarization...",
+                        transcriptionId = id,
+                        isLive = false,
+                    ),
+                    includeMicrophone = app.container.liveRecorder.isActive(),
+                )
+                acquireWakeLock()
+                ensureQueueConsumer(app)
+                activeFileJobCount++
+                jobQueue.trySend(FileWorkItem.Diarize(id))
+            }
+
             ACTION_DOWNLOAD_MODEL -> {
                 val modelId = intent.getStringExtra(EXTRA_MODEL_ID) ?: return START_NOT_STICKY
                 val spec = ModelCatalog.findById(modelId) ?: return START_NOT_STICKY
@@ -258,19 +284,30 @@ class TranscriptionService : Service() {
                         when (item) {
                             is FileWorkItem.ImportAudio -> processImportJob(app, item)
                             is FileWorkItem.Retranscribe -> processRetranscribeJob(app, item)
+                            is FileWorkItem.Diarize -> processDiarizeJob(app, item)
                         }
                     } catch (_: CancellationException) {
                         Log.i(TAG, "Job ${item.transcriptionId} cancelled")
+                        if (item is FileWorkItem.Diarize) {
+                            _diarizationStatus.value = DiarizationJobStatus.Idle
+                        }
                     } catch (t: Throwable) {
                         Log.e(TAG, "Job ${item.transcriptionId} failed: ${t.message}", t)
-                        val cur = app.container.repository.getById(item.transcriptionId)
-                        if (cur != null && cur.status != TranscriptionStatus.CANCELLED) {
-                            app.container.repository.update(
-                                cur.copy(
-                                    status = TranscriptionStatus.FAILED,
-                                    errorMessage = t.message ?: "Erro ao transcrever áudio",
-                                ),
+                        if (item is FileWorkItem.Diarize) {
+                            _diarizationStatus.value = DiarizationJobStatus.Failed(
+                                transcriptionId = item.transcriptionId,
+                                message = t.message ?: "Erro ao identificar falantes",
                             )
+                        } else {
+                            val cur = app.container.repository.getById(item.transcriptionId)
+                            if (cur != null && cur.status != TranscriptionStatus.CANCELLED) {
+                                app.container.repository.update(
+                                    cur.copy(
+                                        status = TranscriptionStatus.FAILED,
+                                        errorMessage = t.message ?: "Erro ao transcrever áudio",
+                                    ),
+                                )
+                            }
                         }
                     } finally {
                         activeJobMap.remove(item.transcriptionId)
@@ -506,6 +543,7 @@ class TranscriptionService : Service() {
                 cleanStyle = settings.cleanStyle,
                 threads = settings.threads,
                 keepAudioFiles = settings.keepAudioFiles,
+                preferredAudioInput = settings.preferredAudioInput,
                 onNotificationUpdate = { text ->
                     serviceScope.launch(Dispatchers.Main.immediate) {
                         if (!isForegroundActive || !app.container.liveRecorder.isActive()) return@launch
@@ -907,6 +945,77 @@ class TranscriptionService : Service() {
         nm.notify(completionNotificationId("model_${spec.id}"), notif)
     }
 
+    private suspend fun processDiarizeJob(app: OpenstyleApp, item: FileWorkItem.Diarize) {
+        val repo = app.container.repository
+        val entity = repo.getById(item.transcriptionId)
+            ?: throw IllegalStateException("Transcrição não encontrada.")
+        val audioPath = entity.audioPath
+            ?: throw IllegalStateException("O arquivo de áudio desta gravação não está mais disponível.")
+        val wavFile = File(audioPath)
+        if (!wavFile.exists() || wavFile.length() < 44L) {
+            throw IllegalStateException("Arquivo de áudio indisponível para diarização.")
+        }
+        val segments = repo.getSegmentsOnce(item.transcriptionId)
+        if (segments.isEmpty()) {
+            throw IllegalStateException("Esta gravação não possui trechos transcritos.")
+        }
+
+        val diarSpec = ModelCatalog.nemotronDiarizer
+        if (!app.container.modelDownloader.isInstalled(diarSpec.id)) {
+            throw IllegalStateException("Modelo Nemotron-3 Diarization não instalado.")
+        }
+        val diarFile = app.container.modelDownloader.fileFor(diarSpec)
+        val settings = app.container.preferences.settingsFlow.first()
+
+        _diarizationStatus.value = DiarizationJobStatus.Running(
+            transcriptionId = item.transcriptionId,
+            stageText = "Lendo áudio salvo...",
+        )
+        updateNotification(
+            title = "Identificando falantes",
+            text = "Lendo áudio de ${entity.title}...",
+            transcriptionId = item.transcriptionId,
+            isLive = false,
+        )
+
+        val wavInfo = WavReader.parseHeader(wavFile)
+        val pcm = WavReader.readSliceAsFloat(wavFile, wavInfo, 0L, wavInfo.durationMs)
+        if (pcm.size <= 160) {
+            throw IllegalStateException("Áudio curto demais para identificar falantes.")
+        }
+
+        _diarizationStatus.value = DiarizationJobStatus.Running(
+            transcriptionId = item.transcriptionId,
+            stageText = "Analisando vozes com Nemotron-3...",
+        )
+        updateNotification(
+            title = "Identificando falantes",
+            text = "Rodando Nemotron-3 Diarization localmente...",
+            transcriptionId = item.transcriptionId,
+            isLive = false,
+        )
+
+        val turns = app.container.asrEngineManager.withActiveJob { engine ->
+            engine.ensureDiarizerLoaded(diarFile, nThreads = settings.threads)
+            try {
+                engine.runDiarizer(pcm)
+            } finally {
+                engine.unloadDiarizer()
+            }
+        }
+
+        val assigned = SpeakerDiarizationAssigner.assign(segments, turns)
+        repo.applyDiarization(item.transcriptionId, assigned.segments)
+        _diarizationStatus.value = DiarizationJobStatus.Completed(
+            transcriptionId = item.transcriptionId,
+            speakerCount = assigned.speakerCount,
+        )
+        Log.i(
+            TAG,
+            "Diarization completed for ${item.transcriptionId}: turns=${turns.size}, speakers=${assigned.speakerCount}, segments=${assigned.segments.size}",
+        )
+    }
+
     override fun onDestroy() {
         isForegroundActive = false
         releaseWakeLock()
@@ -918,17 +1027,34 @@ class TranscriptionService : Service() {
         super.onDestroy()
     }
 
+    sealed interface DiarizationJobStatus {
+        data object Idle : DiarizationJobStatus
+        data class Running(val transcriptionId: String, val stageText: String) : DiarizationJobStatus
+        data class Completed(val transcriptionId: String, val speakerCount: Int) : DiarizationJobStatus
+        data class Failed(val transcriptionId: String, val message: String) : DiarizationJobStatus
+    }
+
     companion object {
         private const val TAG = "OpenstyleTxService"
         private const val CHANNEL_ID = "openstyle_transcription"
         internal const val NOTIFICATION_ID = 2001
         internal const val NOTIFICATION_DONE_BASE_ID = 3000
 
+        private val _diarizationStatus = MutableStateFlow<DiarizationJobStatus>(DiarizationJobStatus.Idle)
+        val diarizationStatus: StateFlow<DiarizationJobStatus> = _diarizationStatus.asStateFlow()
+
+        fun clearDiarizationStatus() {
+            if (_diarizationStatus.value !is DiarizationJobStatus.Running) {
+                _diarizationStatus.value = DiarizationJobStatus.Idle
+            }
+        }
+
         internal fun completionNotificationId(transcriptionId: String): Int =
             NOTIFICATION_DONE_BASE_ID + (transcriptionId.hashCode() and 0x7FFF)
 
         private const val ACTION_IMPORT_AUDIO = "com.openstyle.mobile.action.IMPORT_AUDIO"
         private const val ACTION_RETRANSCRIBE = "com.openstyle.mobile.action.RETRANSCRIBE"
+        private const val ACTION_DIARIZE = "com.openstyle.mobile.action.DIARIZE"
         private const val ACTION_START_LIVE = "com.openstyle.mobile.action.START_LIVE"
         private const val ACTION_PAUSE_LIVE = "com.openstyle.mobile.action.PAUSE_LIVE"
         private const val ACTION_RESUME_LIVE = "com.openstyle.mobile.action.RESUME_LIVE"
@@ -965,6 +1091,17 @@ class TranscriptionService : Service() {
                 putExtra(EXTRA_MODEL_ID, modelId)
                 putExtra(EXTRA_LANGUAGE, language)
                 putExtra(EXTRA_CLEAN_STYLE, cleanStyle)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun enqueueDiarizeJob(
+            context: Context,
+            transcriptionId: String,
+        ) {
+            val intent = Intent(context, TranscriptionService::class.java).apply {
+                action = ACTION_DIARIZE
+                putExtra(EXTRA_TRANSCRIPTION_ID, transcriptionId)
             }
             ContextCompat.startForegroundService(context, intent)
         }

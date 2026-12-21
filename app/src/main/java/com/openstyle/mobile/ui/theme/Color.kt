@@ -32,8 +32,20 @@ data class OpenstyleColors(
     // Dark Capsule (floating action pill e.g. "Seguir áudio")
     val darkCapsuleBg: Color,
     val darkCapsuleInk: Color,
+    // Speaker diarization editorial accents (cycle for up to 8 speakers)
+    val speaker1: Color,
+    val speaker2: Color,
+    val speaker3: Color,
+    val speaker4: Color,
     val isDark: Boolean,
-)
+) {
+    fun speakerAccent(speakerId: Int): Color = when (((speakerId - 1) % 4 + 4) % 4) {
+        0 -> speaker1
+        1 -> speaker2
+        2 -> speaker3
+        else -> speaker4
+    }
+}
 
 /**
  * Openstyle Mac v3.3 Light palette (`globals.css` `:root`).
@@ -62,6 +74,10 @@ val MacLightColors = OpenstyleColors(
     starAccent = Color(0xFFD97706),
     darkCapsuleBg = Color(0xFF19181A),
     darkCapsuleInk = Color(0xFFF5F1E4),
+    speaker1 = Color(0xFF4338CA),
+    speaker2 = Color(0xFF0F766E),
+    speaker3 = Color(0xFF7E22CE),
+    speaker4 = Color(0xFFA16207),
     isDark = false,
 )
 
@@ -92,5 +108,9 @@ val MacDarkColors = OpenstyleColors(
     starAccent = Color(0xFFFBBF24),
     darkCapsuleBg = Color(0xFFE8E9EB),
     darkCapsuleInk = Color(0xFF17181B),
+    speaker1 = Color(0xFFA5B4FC),
+    speaker2 = Color(0xFF5EEAD4),
+    speaker3 = Color(0xFFD8B4FE),
+    speaker4 = Color(0xFFFCD34D),
     isDark = true,
 )

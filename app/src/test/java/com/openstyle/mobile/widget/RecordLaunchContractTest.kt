@@ -125,6 +125,8 @@ class RecordLaunchContractTest {
         val expectedPermissions = setOf(
             "android.permission.INTERNET",
             "android.permission.RECORD_AUDIO",
+            "android.permission.MODIFY_AUDIO_SETTINGS",
+            "android.permission.BLUETOOTH_CONNECT",
             "android.permission.WAKE_LOCK",
             "android.permission.FOREGROUND_SERVICE",
             "android.permission.FOREGROUND_SERVICE_DATA_SYNC",

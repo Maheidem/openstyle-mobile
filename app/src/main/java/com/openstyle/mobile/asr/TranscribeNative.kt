@@ -6,6 +6,12 @@ data class NativeWord(
     val text: String,
 )
 
+data class SpeakerTurn(
+    val startMs: Long,
+    val endMs: Long,
+    val speakerId: Int,
+)
+
 data class NativeTranscribeResult(
     val status: Int,
     val statusName: String,
@@ -64,6 +70,15 @@ internal object TranscribeNative {
     ): LongArray
 
     external fun nativeFreeVad(handle: Long)
+
+    external fun nativeLoadDiarizer(modelPath: String, nThreads: Int): Long
+
+    external fun nativeRunDiarizer(
+        handle: Long,
+        pcm: FloatArray,
+    ): LongArray
+
+    external fun nativeFreeDiarizer(handle: Long)
 
     fun parseModelInfo(fields: Array<String>): NativeModelInfo = NativeModelInfo(
         arch = fields.getOrElse(0) { "" },

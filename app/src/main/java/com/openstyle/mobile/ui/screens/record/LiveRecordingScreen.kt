@@ -38,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,8 @@ import com.openstyle.mobile.audio.LivePartialDraft
 import com.openstyle.mobile.data.db.TranscriptionStatus
 import com.openstyle.mobile.model.ModelCatalog
 import com.openstyle.mobile.service.TranscriptionService
+import com.openstyle.mobile.ui.components.AudioInputPill
+import com.openstyle.mobile.ui.components.AudioInputSelectorSheet
 import com.openstyle.mobile.ui.components.CoralSignalDot
 import com.openstyle.mobile.ui.components.CoralStopSquare
 import com.openstyle.mobile.ui.components.DashedEmptyState
@@ -68,6 +71,7 @@ import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
 import com.openstyle.mobile.ui.theme.SpaceGroteskFamily
 import com.openstyle.mobile.ui.theme.UrbanistFamily
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -83,7 +87,17 @@ fun LiveRecordingScreen(
     val context = LocalContext.current
     val colors = OpenstyleTheme.colors
     val haptics = rememberOpenstyleHaptics()
+    val scope = rememberCoroutineScope()
     var showBackConfirmDialog by remember { mutableStateOf(false) }
+    var showAudioInputSheet by remember { mutableStateOf(false) }
+
+    val settings by container.preferences.settingsFlow.collectAsState(
+        initial = com.openstyle.mobile.data.prefs.UserSettings(activeModelId = container.recommendedModelId),
+    )
+    val audioInputState by container.audioInputRouter.state.collectAsState()
+    LaunchedEffect(settings.preferredAudioInput) {
+        container.audioInputRouter.refreshDevices(settings.preferredAudioInput)
+    }
 
     val liveState by container.liveRecorder.state.collectAsState()
     val handleBackNavigation: () -> Unit = {
@@ -296,6 +310,17 @@ fun LiveRecordingScreen(
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                AudioInputPill(
+                    inputState = audioInputState,
+                    preferredMode = settings.preferredAudioInput,
+                    onClick = {
+                        haptics.tick()
+                        container.audioInputRouter.refreshDevices(settings.preferredAudioInput)
+                        showAudioInputSheet = true
+                    },
+                )
             }
 
             HorizontalDivider(thickness = 1.dp, color = colors.border.copy(alpha = 0.72f))
@@ -445,6 +470,23 @@ fun LiveRecordingScreen(
                 }
             }
         }
+    }
+
+    if (showAudioInputSheet) {
+        AudioInputSelectorSheet(
+            inputState = audioInputState,
+            preferredMode = settings.preferredAudioInput,
+            onSelectMode = { mode ->
+                scope.launch {
+                    container.preferences.setPreferredAudioInput(mode)
+                    container.audioInputRouter.refreshDevices(mode)
+                }
+            },
+            onBluetoothPermissionResult = {
+                container.audioInputRouter.refreshDevices(settings.preferredAudioInput)
+            },
+            onDismiss = { showAudioInputSheet = false },
+        )
     }
 
     if (showBackConfirmDialog) {

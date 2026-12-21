@@ -443,6 +443,7 @@ class LiveRecorder(
     private val scope: CoroutineScope,
     private val asrEngineManager: AsrEngineManager,
     private val repository: TranscriptionRepository,
+    private val audioInputRouter: AudioInputRouter? = null,
 ) {
     private val _state = MutableStateFlow(LiveRecordingState())
     val state: StateFlow<LiveRecordingState> = _state.asStateFlow()
@@ -464,6 +465,7 @@ class LiveRecorder(
         cleanStyle: Boolean,
         threads: Int,
         keepAudioFiles: Boolean,
+        preferredAudioInput: String = AudioInputPreference.AUTO,
         onNotificationUpdate: (String) -> Unit,
         onFinished: (LiveFinishResult) -> Unit,
     ) {
@@ -491,6 +493,7 @@ class LiveRecorder(
 
             var wavWriter: WavWriter? = null
             var audioRecord: AudioRecord? = null
+            var audioRouteHandle: AudioInputRouter.AudioRouteHandle? = null
             var totalAsrWallMs = 0L
             var completedOk = false
             var finalTitle = ""
@@ -648,6 +651,7 @@ class LiveRecorder(
                 val detector = OnlineUtteranceDetector(sampleRate = SAMPLE_RATE, frameMs = FRAME_MS)
 
                 val rec = audioRecord
+                audioRouteHandle = audioInputRouter?.applyRoute(rec, preferredAudioInput)
                 rec.startRecording()
 
                 val frameBuf = ShortArray(FRAME_SAMPLES)
@@ -776,6 +780,7 @@ class LiveRecorder(
                 }
                 _state.update { it.copy(errorMessage = t.message) }
             } finally {
+                runCatching { audioRouteHandle?.close() }
                 runCatching { audioRecord?.release() }
                 runCatching { wavWriter?.close() }
                 _state.value = LiveRecordingState()

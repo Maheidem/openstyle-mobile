@@ -91,6 +91,17 @@ class TrashRetentionTest {
             rows.value = rows.value + (id to cur.copy(tagsJson = tagsJson, updatedAt = updatedAt))
         }
 
+        override suspend fun updateSpeakerNames(id: String, speakerNamesJson: String, updatedAt: Long) {
+            val cur = rows.value[id] ?: return
+            rows.value = rows.value + (id to cur.copy(speakerNamesJson = speakerNamesJson, updatedAt = updatedAt))
+        }
+
+        override suspend fun clearSegmentSpeakers(transcriptionId: String) {
+            segments.value = segments.value.map { seg ->
+                if (seg.transcriptionId == transcriptionId) seg.copy(speakerId = null) else seg
+            }
+        }
+
         override suspend fun getInterruptedCandidates(): List<TranscriptionEntity> =
             rows.value.values.filter {
                 it.deletedAt == null && TranscriptionStatus.isInProgress(it.status)
@@ -108,6 +119,10 @@ class TrashRetentionTest {
             val nextId = (segments.value.maxOfOrNull { it.id } ?: 0L) + 1L
             segments.value = segments.value + segment.copy(id = nextId)
             return nextId
+        }
+
+        override suspend fun insertSegments(segments: List<TranscriptSegmentEntity>) {
+            segments.forEach { insertSegment(it) }
         }
 
         override suspend fun deleteSegmentsFor(transcriptionId: String) {

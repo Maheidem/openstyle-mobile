@@ -12,7 +12,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TranscriptionEntity::class,
         TranscriptSegmentEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class OpenstyleDatabase : RoomDatabase() {
@@ -38,13 +38,20 @@ abstract class OpenstyleDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transcript_segments ADD COLUMN speakerId INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE transcriptions ADD COLUMN speakerNamesJson TEXT NOT NULL DEFAULT '{}'")
+            }
+        }
+
         fun build(context: Context): OpenstyleDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 OpenstyleDatabase::class.java,
                 "openstyle_mobile.db",
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }

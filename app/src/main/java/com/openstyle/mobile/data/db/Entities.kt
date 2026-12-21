@@ -47,6 +47,7 @@ data class TranscriptionEntity(
     val deletedAt: Long? = null,
     val isStarred: Boolean = false,
     val tagsJson: String = "[]",
+    val speakerNamesJson: String = "{}",
 )
 
 @Entity(
@@ -70,4 +71,5 @@ data class TranscriptSegmentEntity(
     val text: String,
     val wordsJson: String = "[]",
     val isEdited: Boolean = false,
+    val speakerId: Int? = null,
 )

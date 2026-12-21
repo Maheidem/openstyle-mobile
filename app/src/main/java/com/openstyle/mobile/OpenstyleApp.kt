@@ -7,6 +7,7 @@ import android.content.Context
 import android.os.Bundle
 import android.util.Log
 import com.openstyle.mobile.asr.AsrEngineManager
+import com.openstyle.mobile.audio.AudioInputRouter
 import com.openstyle.mobile.audio.LiveRecorder
 import com.openstyle.mobile.ime.VoiceImeController
 import com.openstyle.mobile.data.db.OpenstyleDatabase
@@ -64,16 +65,19 @@ class AppContainer(context: Context) {
     )
     val database = OpenstyleDatabase.build(context)
     val repository = TranscriptionRepository(database.transcriptionDao())
+    val audioInputRouter = AudioInputRouter(context)
     val liveRecorder = LiveRecorder(
         scope = appScope,
         asrEngineManager = asrEngineManager,
         repository = repository,
+        audioInputRouter = audioInputRouter,
     )
     val voiceImeController = VoiceImeController(
         scope = appScope,
         asrEngineManager = asrEngineManager,
         modelDownloader = modelDownloader,
         liveRecorder = liveRecorder,
+        audioInputRouter = audioInputRouter,
     )
 }
 

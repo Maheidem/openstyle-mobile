@@ -5,19 +5,39 @@ import android.graphics.Canvas
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ActivityScenario
 import com.openstyle.mobile.OpenstyleApp
 import com.openstyle.mobile.asr.WordTimestamp
 import com.openstyle.mobile.audio.LivePartialDraft
 import com.openstyle.mobile.audio.PlaybackState
 import com.openstyle.mobile.audio.WaveformEnvelope
+import com.openstyle.mobile.data.db.SpeakerNameCodec
 import com.openstyle.mobile.data.db.TranscriptionSource
 import com.openstyle.mobile.data.db.TranscriptionStatus
 import com.openstyle.mobile.data.prefs.ThemeMode
@@ -26,6 +46,7 @@ import com.openstyle.mobile.ime.VoiceImePhase
 import com.openstyle.mobile.ime.VoiceImeUiState
 import com.openstyle.mobile.model.ModelCatalog
 import com.openstyle.mobile.model.ModelInstallState
+import com.openstyle.mobile.ui.components.MonoEyebrow
 import com.openstyle.mobile.ui.components.VoiceKeyboardPanel
 import com.openstyle.mobile.ui.screens.detail.TranscriptDetailScreen
 import com.openstyle.mobile.ui.screens.library.LibraryScreen
@@ -33,7 +54,10 @@ import com.openstyle.mobile.ui.screens.models.ModelsSettingsScreen
 import com.openstyle.mobile.ui.screens.onboarding.OnboardingScreen
 import com.openstyle.mobile.ui.screens.onboarding.OnboardingStep
 import com.openstyle.mobile.ui.screens.record.LiveRecordingScreen
+import com.openstyle.mobile.ui.theme.JetBrainsMonoFamily
 import com.openstyle.mobile.ui.theme.OpenstyleTheme
+import com.openstyle.mobile.ui.theme.SpaceGroteskFamily
+import com.openstyle.mobile.ui.theme.UrbanistFamily
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
@@ -67,6 +91,10 @@ class OpenstyleMacV33VisualScreenshotTest {
         container.modelDownloader.overrideStateForTest(
             ModelCatalog.ID_SILERO_VAD,
             ModelInstallState.Installed(ModelCatalog.sileroVad.expectedSizeBytes),
+        )
+        container.modelDownloader.overrideStateForTest(
+            ModelCatalog.ID_NEMOTRON_DIARIZER,
+            ModelInstallState.Installed(ModelCatalog.nemotronDiarizer.expectedSizeBytes),
         )
 
         // Seed realistic PT-BR library items, including a multi-segment long recording with 10 ms word timestamps
@@ -372,58 +400,183 @@ class OpenstyleMacV33VisualScreenshotTest {
                 elapsedMs = 6_400L,
                 waveformBars = previewLiveWaveformBars.takeLast(VoiceImeUiState.WAVEFORM_BAR_COUNT),
                 statusHint = "INSERINDO DIRETO NO CAMPO",
-                activeModelShortLabel = "NANO",
+                activeModelShortLabel = "COHERE 2.0",
                 languageCode = "pt",
                 canUndo = true,
             )
 
             capture(scenario, "screen_voice_ime_light.png", ThemeMode.LIGHT) {
+                VoiceImeShowcaseHost(
+                    imeState = previewImeState,
+                    actionType = VoiceImeActionType.SEND,
+                    draftMessage = "Acabei de testar o Openstyle Voz no modo avião e a pontuação em português saiu certinha direto aqui no chat.",
+                )
+            }
+
+            capture(scenario, "screen_voice_ime_dark.png", ThemeMode.DARK) {
+                VoiceImeShowcaseHost(
+                    imeState = previewImeState.copy(languageCode = "auto", statusHint = "FECHANDO FRASE..."),
+                    actionType = VoiceImeActionType.SEND,
+                    draftMessage = "Podemos revisar os pontos da reunião às 14h? Já separei os falantes e exportei o resumo em Markdown.",
+                )
+            }
+
+            // Diarized transcript detail showcase (Nemotron-3-Diarization speaker badges)
+            val diarizedId = "visual-detail-diarized"
+            val diarizedEntity = detailEntity.copy(
+                id = diarizedId,
+                title = "Reunião de Produto · Diarização Local",
+                speakerNamesJson = SpeakerNameCodec.encode(mapOf(1 to "Marcos", 2 to "Mari")),
+            )
+            val diarizedSegments = detailSegments.mapIndexed { idx, seg ->
+                seg.copy(
+                    id = 0L,
+                    transcriptionId = diarizedId,
+                    speakerId = if (idx % 2 == 0) 1 else 2,
+                )
+            }
+            runBlocking {
+                container.repository.permanentlyDelete(diarizedId)
+                container.repository.create(
+                    id = diarizedId,
+                    title = diarizedEntity.title,
+                    source = TranscriptionSource.LIVE,
+                    status = TranscriptionStatus.DONE,
+                    modelId = ModelCatalog.ID_COHERE_Q8_0,
+                    modelLabel = "COHERE 2.0 Q8_0",
+                    language = "pt",
+                    cleanStyle = true,
+                )
+                container.repository.update(diarizedEntity)
+                container.repository.applyDiarization(diarizedId, diarizedSegments)
+            }
+            val savedDiarizedSegments = runBlocking { container.repository.getSegmentsOnce(diarizedId) }
+            capture(scenario, "screen_detail_diarization_light.png", ThemeMode.LIGHT) {
+                TranscriptDetailScreen(
+                    container = container,
+                    transcriptionId = diarizedId,
+                    initialEntity = diarizedEntity,
+                    initialSegments = savedDiarizedSegments,
+                    initialAutoFollowEnabled = true,
+                    previewPlaybackState = activeWordPlayback,
+                    previewWaveformEnvelope = previewDetailEnvelope,
+                    onBack = {},
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun VoiceImeShowcaseHost(
+        imeState: VoiceImeUiState,
+        actionType: VoiceImeActionType,
+        draftMessage: String,
+    ) {
+        val colors = OpenstyleTheme.colors
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background),
+        ) {
+            // Minimal realistic host chat header
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.card)
+                    .padding(top = 42.dp, bottom = 14.dp, start = 20.dp, end = 20.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(colors.accentPassiveBg)
+                            .border(1.dp, colors.accentPassiveBorder, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "EQ",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = colors.accentPassiveInk,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Equipe Produto",
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 17.sp,
+                            color = colors.foreground,
+                        )
+                        MonoEyebrow("DITADO 100% OFFLINE EM QUALQUER APP")
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 1.dp, color = colors.border)
+
+            // Realistic chat messages above composer
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
+            ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(OpenstyleTheme.colors.secondary),
-                    contentAlignment = Alignment.BottomCenter,
+                        .fillMaxWidth(0.84f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.card)
+                        .border(BorderStroke(1.dp, colors.border), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                 ) {
-                    VoiceKeyboardPanel(
-                        state = previewImeState,
-                        actionType = VoiceImeActionType.SEND,
-                        onToggleDictation = {},
-                        onSwitchKeyboard = {},
-                        onCycleLanguage = {},
-                        onOpenSettings = {},
-                        onDeleteChar = {},
-                        onDeleteWord = {},
-                        onInsertQuickToken = {},
-                        onUndo = {},
-                        onPerformAction = {},
-                        onSetupAction = {},
+                    Text(
+                        text = "O teclado de voz funciona mesmo sem internet? Quero ditar mensagens no avião.",
+                        fontFamily = UrbanistFamily,
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
+                        color = colors.foreground,
+                    )
+                }
+
+                // Active host composer input receiving live dictated text
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.card)
+                        .border(BorderStroke(1.5.dp, colors.ring), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MonoEyebrow("CAMPO DE MENSAGEM · OPENSTYLE VOZ", color = colors.accentPassiveInk)
+                    Text(
+                        text = "$draftMessage│",
+                        fontFamily = UrbanistFamily,
+                        fontSize = 16.sp,
+                        lineHeight = 24.sp,
+                        color = colors.foreground,
                     )
                 }
             }
 
-            capture(scenario, "screen_voice_ime_dark.png", ThemeMode.DARK) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(OpenstyleTheme.colors.secondary),
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
-                    VoiceKeyboardPanel(
-                        state = previewImeState.copy(languageCode = "auto", statusHint = "FECHANDO FRASE..."),
-                        actionType = VoiceImeActionType.NEWLINE,
-                        onToggleDictation = {},
-                        onSwitchKeyboard = {},
-                        onCycleLanguage = {},
-                        onOpenSettings = {},
-                        onDeleteChar = {},
-                        onDeleteWord = {},
-                        onInsertQuickToken = {},
-                        onUndo = {},
-                        onPerformAction = {},
-                        onSetupAction = {},
-                    )
-                }
-            }
+            VoiceKeyboardPanel(
+                state = imeState,
+                actionType = actionType,
+                onToggleDictation = {},
+                onSwitchKeyboard = {},
+                onCycleLanguage = {},
+                onOpenSettings = {},
+                onDeleteChar = {},
+                onDeleteWord = {},
+                onInsertQuickToken = {},
+                onUndo = {},
+                onPerformAction = {},
+                onSetupAction = {},
+            )
         }
     }
 

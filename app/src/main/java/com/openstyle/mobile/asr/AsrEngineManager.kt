@@ -84,6 +84,7 @@ class AsrEngineManager(
         if (!canUnload) return false
         engine.unloadAsr()
         engine.unloadVad()
+        engine.unloadDiarizer()
         stateMutex.withLock {
             if (_runtimeState.value.activeJobs == 0) {
                 idleUnloadJob?.cancel()

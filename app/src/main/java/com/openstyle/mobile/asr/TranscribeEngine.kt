@@ -20,6 +20,10 @@ class TranscribeEngine : Closeable {
     private var vadHandle: Long = 0L
     private var loadedVadPath: String? = null
 
+    private var diarizeHandle: Long = 0L
+    private var loadedDiarizePath: String? = null
+    private var loadedDiarizeThreads: Int = 0
+
     fun libraryVersion(): String = TranscribeNative.nativeLibraryVersion()
 
     suspend fun ensureAsrLoaded(modelFile: File, nThreads: Int): Pair<NativeModelInfo, Long> =
@@ -28,6 +32,7 @@ class TranscribeEngine : Closeable {
             if (asrHandle != 0L && loadedAsrPath == path && loadedAsrThreads == nThreads) {
                 return@withLock cachedModelInfo!! to 0L
             }
+            unloadDiarizerLocked()
             unloadAsrLocked()
 
             val t0 = System.nanoTime()
@@ -97,6 +102,40 @@ class TranscribeEngine : Closeable {
         )
     }
 
+    suspend fun ensureDiarizerLoaded(diarizerFile: File, nThreads: Int = 4): Long = mutex.withLock {
+        val path = diarizerFile.absolutePath
+        if (diarizeHandle != 0L && loadedDiarizePath == path && loadedDiarizeThreads == nThreads) {
+            return@withLock 0L
+        }
+        // Strict memory discipline: unload heavyweight ASR before loading diarizer.
+        unloadAsrLocked()
+        unloadDiarizerLocked()
+        val t0 = System.nanoTime()
+        diarizeHandle = TranscribeNative.nativeLoadDiarizer(path, nThreads)
+        loadedDiarizePath = path
+        loadedDiarizeThreads = nThreads
+        (System.nanoTime() - t0) / 1_000_000L
+    }
+
+    suspend fun runDiarizer(pcm: FloatArray): List<SpeakerTurn> = mutex.withLock {
+        val handle = diarizeHandle
+        check(handle != 0L) { "Diarizer model is not loaded" }
+        val raw = TranscribeNative.nativeRunDiarizer(handle = handle, pcm = pcm)
+        val turns = ArrayList<SpeakerTurn>(raw.size / 3)
+        var i = 0
+        while (i + 2 < raw.size) {
+            val start = raw[i]
+            val end = raw[i + 1]
+            val speakerId = raw[i + 2].toInt()
+            if (end > start && speakerId > 0) {
+                turns.add(SpeakerTurn(startMs = start, endMs = end, speakerId = speakerId))
+            }
+            i += 3
+        }
+        turns.sortWith(compareBy<SpeakerTurn> { it.startMs }.thenBy { it.endMs })
+        turns
+    }
+
     suspend fun unloadAsr() = mutex.withLock {
         unloadAsrLocked()
     }
@@ -105,9 +144,14 @@ class TranscribeEngine : Closeable {
         unloadVadLocked()
     }
 
+    suspend fun unloadDiarizer() = mutex.withLock {
+        unloadDiarizerLocked()
+    }
+
     override fun close() {
         unloadAsrLocked()
         unloadVadLocked()
+        unloadDiarizerLocked()
     }
 
     private fun unloadAsrLocked() {
@@ -126,5 +170,14 @@ class TranscribeEngine : Closeable {
             vadHandle = 0L
         }
         loadedVadPath = null
+    }
+
+    private fun unloadDiarizerLocked() {
+        if (diarizeHandle != 0L) {
+            TranscribeNative.nativeFreeDiarizer(diarizeHandle)
+            diarizeHandle = 0L
+        }
+        loadedDiarizePath = null
+        loadedDiarizeThreads = 0
     }
 }

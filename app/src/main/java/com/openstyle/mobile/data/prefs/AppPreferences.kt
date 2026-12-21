@@ -35,6 +35,7 @@ data class UserSettings(
     val voiceImeAutoReturnOnStop: Boolean = false,
     val voiceImeLanguage: String = "",
     val voiceImeModelId: String = "",
+    val preferredAudioInput: String = "auto",
 ) {
     val effectiveVoiceImeLanguage: String
         get() = voiceImeLanguage.ifBlank { language }
@@ -58,6 +59,7 @@ class AppPreferences(
         val VOICE_IME_AUTO_RETURN = booleanPreferencesKey("voice_ime_auto_return_on_stop")
         val VOICE_IME_LANGUAGE = stringPreferencesKey("voice_ime_language")
         val VOICE_IME_MODEL_ID = stringPreferencesKey("voice_ime_model_id")
+        val PREFERRED_AUDIO_INPUT = stringPreferencesKey("preferred_audio_input")
     }
 
     val settingsFlow: Flow<UserSettings> = context.openstyleDataStore.data.map { prefs ->
@@ -73,6 +75,7 @@ class AppPreferences(
             voiceImeAutoReturnOnStop = prefs[Keys.VOICE_IME_AUTO_RETURN] ?: false,
             voiceImeLanguage = prefs[Keys.VOICE_IME_LANGUAGE] ?: "",
             voiceImeModelId = prefs[Keys.VOICE_IME_MODEL_ID] ?: "",
+            preferredAudioInput = prefs[Keys.PREFERRED_AUDIO_INPUT] ?: "auto",
         )
     }
 
@@ -118,5 +121,9 @@ class AppPreferences(
 
     suspend fun setVoiceImeModelId(modelId: String) {
         context.openstyleDataStore.edit { it[Keys.VOICE_IME_MODEL_ID] = modelId }
+    }
+
+    suspend fun setPreferredAudioInput(mode: String) {
+        context.openstyleDataStore.edit { it[Keys.PREFERRED_AUDIO_INPUT] = mode }
     }
 }

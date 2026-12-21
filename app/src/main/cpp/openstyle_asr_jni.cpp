@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "transcribe.h"
+#include "transcribe/diarize.h"
 #include "transcribe/vad.h"
 
 namespace {
@@ -22,6 +23,11 @@ struct AsrContext {
 struct VadContext {
     transcribe_model* model = nullptr;
     transcribe_vad_session* session = nullptr;
+};
+
+struct DiarizeContext {
+    transcribe_model* model = nullptr;
+    transcribe_diarize_session* session = nullptr;
 };
 
 void android_log_cb(transcribe_log_level level, const char* msg, void* /*userdata*/) {
@@ -558,6 +564,160 @@ Java_com_openstyle_mobile_asr_TranscribeNative_nativeFreeVad(
     if (!ctx) return;
     if (ctx->session) {
         transcribe_vad_session_free(ctx->session);
+        ctx->session = nullptr;
+    }
+    if (ctx->model) {
+        transcribe_model_free(ctx->model);
+        ctx->model = nullptr;
+    }
+    delete ctx;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_openstyle_mobile_asr_TranscribeNative_nativeLoadDiarizer(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jstring modelPath,
+    jint nThreads
+) {
+    ensure_backends_initialized();
+    std::string path = jstring_to_std(env, modelPath);
+    if (path.empty()) {
+        throw_runtime(env, "Diarizer model path is empty");
+        return 0;
+    }
+
+    transcribe_model_load_params loadParams;
+    transcribe_model_load_params_init(&loadParams);
+    loadParams.backend = TRANSCRIBE_BACKEND_CPU;
+    loadParams.no_mmap = false;
+
+    transcribe_model* model = nullptr;
+    transcribe_status st = transcribe_model_load_file(path.c_str(), &loadParams, &model);
+    if (st != TRANSCRIBE_OK || !model) {
+        throw_runtime(
+            env,
+            "Failed to load diarizer model (" + std::to_string(st) + ": " + transcribe_status_string(st) + "): " + path
+        );
+        return 0;
+    }
+
+    if ((transcribe_model_roles(model) & TRANSCRIBE_ROLE_DIARIZE) == 0u) {
+        transcribe_model_free(model);
+        throw_runtime(env, "Model does not support DIARIZE role: " + path);
+        return 0;
+    }
+
+    transcribe_diarize_session_params sp;
+    transcribe_diarize_session_params_init(&sp);
+    sp.n_threads = nThreads > 0 ? static_cast<int>(nThreads) : 4;
+
+    transcribe_diarize_session* sess = nullptr;
+    st = transcribe_diarize_session_init(model, &sp, &sess);
+    if (st != TRANSCRIBE_OK || !sess) {
+        transcribe_model_free(model);
+        throw_runtime(
+            env,
+            "Failed to init diarizer session (" + std::to_string(st) + ": " + transcribe_status_string(st) + ")"
+        );
+        return 0;
+    }
+
+    auto* ctx = new DiarizeContext{model, sess};
+    return reinterpret_cast<jlong>(ctx);
+}
+
+JNIEXPORT jlongArray JNICALL
+Java_com_openstyle_mobile_asr_TranscribeNative_nativeRunDiarizer(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jfloatArray pcmArray
+) {
+    auto* ctx = reinterpret_cast<DiarizeContext*>(handle);
+    if (!ctx || !ctx->session) {
+        throw_runtime(env, "Diarizer handle is not loaded");
+        return nullptr;
+    }
+    if (!pcmArray) {
+        throw_runtime(env, "Diarizer PCM array is null");
+        return nullptr;
+    }
+    const jsize nSamples = env->GetArrayLength(pcmArray);
+    if (nSamples <= 160) {
+        return env->NewLongArray(0);
+    }
+
+    jfloat* pcmPtr = env->GetFloatArrayElements(pcmArray, nullptr);
+    if (!pcmPtr) {
+        throw_runtime(env, "Failed to access diarizer PCM float array");
+        return nullptr;
+    }
+
+    struct timespec ts0 {};
+    clock_gettime(CLOCK_MONOTONIC, &ts0);
+    const double t0 = static_cast<double>(ts0.tv_sec) * 1000.0 + static_cast<double>(ts0.tv_nsec) / 1e6;
+
+    transcribe_status st = transcribe_diarize_run(
+        ctx->session,
+        pcmPtr,
+        static_cast<int>(nSamples),
+        nullptr
+    );
+    env->ReleaseFloatArrayElements(pcmArray, pcmPtr, JNI_ABORT);
+
+    struct timespec ts1 {};
+    clock_gettime(CLOCK_MONOTONIC, &ts1);
+    const double wallMs = (static_cast<double>(ts1.tv_sec) * 1000.0 + static_cast<double>(ts1.tv_nsec) / 1e6) - t0;
+
+    if (st != TRANSCRIBE_OK) {
+        throw_runtime(
+            env,
+            "transcribe_diarize_run failed (" + std::to_string(st) + ": " + transcribe_status_string(st) + ")"
+        );
+        return nullptr;
+    }
+
+    const int nSegs = transcribe_diarize_n_segments(ctx->session);
+    __android_log_print(
+        ANDROID_LOG_INFO,
+        kLogTag,
+        "nativeRunDiarizer samples=%d wallMs=%.1f segments=%d",
+        static_cast<int>(nSamples),
+        wallMs,
+        nSegs
+    );
+
+    std::vector<jlong> out;
+    out.reserve(static_cast<size_t>(nSegs) * 3);
+    for (int i = 0; i < nSegs; ++i) {
+        transcribe_speaker_segment seg;
+        transcribe_speaker_segment_init(&seg);
+        if (transcribe_diarize_get_segment(ctx->session, i, &seg) == TRANSCRIBE_OK &&
+            seg.t1_ms > seg.t0_ms && seg.speaker_id > 0) {
+            out.push_back(static_cast<jlong>(seg.t0_ms));
+            out.push_back(static_cast<jlong>(seg.t1_ms));
+            out.push_back(static_cast<jlong>(seg.speaker_id));
+        }
+    }
+
+    jlongArray jOut = env->NewLongArray(static_cast<jsize>(out.size()));
+    if (!out.empty()) {
+        env->SetLongArrayRegion(jOut, 0, static_cast<jsize>(out.size()), out.data());
+    }
+    return jOut;
+}
+
+JNIEXPORT void JNICALL
+Java_com_openstyle_mobile_asr_TranscribeNative_nativeFreeDiarizer(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* ctx = reinterpret_cast<DiarizeContext*>(handle);
+    if (!ctx) return;
+    if (ctx->session) {
+        transcribe_diarize_session_free(ctx->session);
         ctx->session = nullptr;
     }
     if (ctx->model) {

@@ -252,6 +252,58 @@ fun PassiveBadge(
 }
 
 /**
+ * Compact editorial speaker attribution chip (Design System `speaker-badge`).
+ * Uses `OpenstyleTheme.colors.speaker1..speaker4` (never Coral Fence or Blue Focus wash).
+ * Tapping opens the rename-speaker dialog to label all turns of this speaker.
+ */
+@Composable
+fun SpeakerBadge(
+    speakerId: Int,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = OpenstyleTheme.colors
+    val accent = colors.speakerAccent(speakerId)
+    val shape = RoundedCornerShape(5.dp)
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(accent.copy(alpha = if (colors.isDark) 0.16f else 0.10f))
+            .border(1.dp, accent.copy(alpha = if (colors.isDark) 0.34f else 0.26f), shape)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = if (label.startsWith("Falante", ignoreCase = true)) {
+                    "$label. Toque para renomear."
+                } else {
+                    "Falante $label. Toque para renomear."
+                }
+            }
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(accent),
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = label,
+            color = accent,
+            fontFamily = UrbanistFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            lineHeight = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
  * Mini Openstyle Mac v3.3 brand mark: rounded ink tile with 5 symmetric waveform bars
  * and the coral accent-live peak on the center bar.
  */

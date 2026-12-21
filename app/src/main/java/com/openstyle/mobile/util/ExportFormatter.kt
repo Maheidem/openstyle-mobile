@@ -1,5 +1,6 @@
 package com.openstyle.mobile.util
 
+import com.openstyle.mobile.data.db.SpeakerNameCodec
 import com.openstyle.mobile.data.db.TranscriptSegmentEntity
 import com.openstyle.mobile.data.db.TranscriptionEntity
 import java.util.Locale
@@ -36,18 +37,30 @@ object ExportFormatter {
         entity: TranscriptionEntity,
         segments: List<TranscriptSegmentEntity>,
     ): String {
-        val nonBlank = segments.map { it.text.trim() }.filter { it.isNotEmpty() }
-        return if (nonBlank.isNotEmpty()) nonBlank.joinToString("\n\n") else entity.fullText.trim()
+        val speakerNames = SpeakerNameCodec.decode(entity.speakerNamesJson)
+        val nonBlank = segments.filter { it.text.isNotBlank() }
+        if (nonBlank.isEmpty()) return entity.fullText.trim()
+        val hasSpeakers = nonBlank.any { it.speakerId != null }
+        return if (hasSpeakers) {
+            nonBlank.joinToString("\n\n") { seg ->
+                val prefix = seg.speakerId?.let { "${SpeakerNameCodec.displayName(it, speakerNames)}: " } ?: ""
+                "$prefix${seg.text.trim()}"
+            }
+        } else {
+            nonBlank.joinToString("\n\n") { it.text.trim() }
+        }
     }
 
     fun formatWithTimestamps(
         entity: TranscriptionEntity,
         segments: List<TranscriptSegmentEntity>,
     ): String {
+        val speakerNames = SpeakerNameCodec.decode(entity.speakerNamesJson)
         val nonBlank = segments.filter { it.text.isNotBlank() }
         if (nonBlank.isEmpty()) return entity.fullText.trim()
         return nonBlank.joinToString("\n\n") { seg ->
-            "${formatTimestampBracket(seg.startMs)} ${seg.text.trim()}"
+            val spk = seg.speakerId?.let { " ${SpeakerNameCodec.displayName(it, speakerNames)}:" } ?: ""
+            "${formatTimestampBracket(seg.startMs)}$spk ${seg.text.trim()}"
         }
     }
 
@@ -55,6 +68,7 @@ object ExportFormatter {
         entity: TranscriptionEntity,
         segments: List<TranscriptSegmentEntity>,
     ): String = buildString {
+        val speakerNames = SpeakerNameCodec.decode(entity.speakerNamesJson)
         append("# ").append(entity.title.trim()).append("\n\n")
         if (entity.modelLabel.isNotBlank()) {
             append("- Modelo: ").append(entity.modelLabel).append('\n')
@@ -70,7 +84,8 @@ object ExportFormatter {
         if (nonBlank.isNotEmpty()) {
             nonBlank.forEachIndexed { idx, seg ->
                 if (idx > 0) append("\n\n")
-                append("**").append(formatClock(seg.startMs)).append("** — ").append(seg.text.trim())
+                val spk = seg.speakerId?.let { " · ${SpeakerNameCodec.displayName(it, speakerNames)}" } ?: ""
+                append("**").append(formatClock(seg.startMs)).append(spk).append("** — ").append(seg.text.trim())
             }
         } else {
             append(entity.fullText.trim())
@@ -78,7 +93,10 @@ object ExportFormatter {
         append('\n')
     }
 
-    fun formatSrt(segments: List<TranscriptSegmentEntity>): String {
+    fun formatSrt(
+        segments: List<TranscriptSegmentEntity>,
+        speakerNames: Map<Int, String> = emptyMap(),
+    ): String {
         val nonBlank = segments.filter { it.text.isNotBlank() }
         if (nonBlank.isEmpty()) return ""
         return buildString {
@@ -91,7 +109,8 @@ object ExportFormatter {
                 append(" --> ")
                 append(formatSrtTimestamp(end))
                 append('\n')
-                append(seg.text.trim())
+                val prefix = seg.speakerId?.let { "${SpeakerNameCodec.displayName(it, speakerNames)}: " } ?: ""
+                append(prefix).append(seg.text.trim())
             }
             append('\n')
         }

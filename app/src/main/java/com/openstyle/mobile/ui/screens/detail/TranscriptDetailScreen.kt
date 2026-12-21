@@ -68,6 +68,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Forward10
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -155,6 +156,7 @@ import com.openstyle.mobile.audio.AudioPlayerController
 import com.openstyle.mobile.audio.PlaybackState
 import com.openstyle.mobile.audio.WaveformEnvelope
 import com.openstyle.mobile.audio.WaveformPeakExtractor
+import com.openstyle.mobile.data.db.SpeakerNameCodec
 import com.openstyle.mobile.data.db.TagCodec
 import com.openstyle.mobile.data.db.TranscriptSegmentEntity
 import com.openstyle.mobile.data.db.TranscriptionEntity
@@ -176,6 +178,7 @@ import com.openstyle.mobile.ui.components.OpenstyleTopNavBar
 import com.openstyle.mobile.ui.components.PassiveBadge
 import com.openstyle.mobile.ui.components.PlayerZoomMicroscope
 import com.openstyle.mobile.ui.components.SegmentWaveformRail
+import com.openstyle.mobile.ui.components.SpeakerBadge
 import com.openstyle.mobile.ui.components.VisibleSegmentSlot
 import com.openstyle.mobile.ui.components.WaveformScrubPhysics
 import com.openstyle.mobile.ui.components.WaveformScrubState
@@ -301,6 +304,57 @@ fun TranscriptDetailScreen(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showTechnicalDetailsDialog by remember { mutableStateOf(false) }
 
+    // On-demand local speaker diarization state
+    val diarizationStatus by TranscriptionService.diarizationStatus.collectAsState()
+    val diarizerInstallState = installStates[ModelCatalog.ID_NEMOTRON_DIARIZER] ?: ModelInstallState.NotInstalled
+    var showDownloadDiarizerDialog by remember { mutableStateOf(false) }
+    var pendingDiarizeAfterDownload by remember { mutableStateOf(false) }
+    var renamingSpeakerId by remember { mutableStateOf<Int?>(null) }
+    var renamingSpeakerDraft by remember { mutableStateOf("") }
+
+    val speakerNames = remember(entity?.speakerNamesJson) {
+        SpeakerNameCodec.decode(entity?.speakerNamesJson)
+    }
+    val hasSpeakers = remember(segments) {
+        segments.any { it.speakerId != null }
+    }
+    val isDiarizingThis = (diarizationStatus as? TranscriptionService.DiarizationJobStatus.Running)
+        ?.transcriptionId == transcriptionId
+
+    LaunchedEffect(pendingDiarizeAfterDownload, diarizerInstallState) {
+        if (pendingDiarizeAfterDownload && diarizerInstallState is ModelInstallState.Installed) {
+            pendingDiarizeAfterDownload = false
+            TranscriptionService.enqueueDiarizeJob(context, transcriptionId)
+        } else if (pendingDiarizeAfterDownload && diarizerInstallState is ModelInstallState.Failed) {
+            pendingDiarizeAfterDownload = false
+            snackbarHostState.showSnackbar("Falha ao baixar modelo de diarização: ${diarizerInstallState.message}")
+        }
+    }
+
+    LaunchedEffect(diarizationStatus, transcriptionId) {
+        when (val st = diarizationStatus) {
+            is TranscriptionService.DiarizationJobStatus.Completed -> {
+                if (st.transcriptionId == transcriptionId) {
+                    haptics.confirm()
+                    val msg = if (st.speakerCount <= 1) {
+                        "1 falante identificado nesta gravação."
+                    } else {
+                        "${st.speakerCount} falantes identificados. Toque no nome para renomear."
+                    }
+                    snackbarHostState.showSnackbar(msg)
+                    TranscriptionService.clearDiarizationStatus()
+                }
+            }
+            is TranscriptionService.DiarizationJobStatus.Failed -> {
+                if (st.transcriptionId == transcriptionId) {
+                    snackbarHostState.showSnackbar(st.message)
+                    TranscriptionService.clearDiarizationStatus()
+                }
+            }
+            else -> Unit
+        }
+    }
+
     // In-transcript search state
     var showSearchBar by remember(initialSearchQuery) { mutableStateOf(initialSearchQuery.isNotBlank()) }
     var searchQuery by remember(initialSearchQuery) { mutableStateOf(initialSearchQuery) }
@@ -356,7 +410,7 @@ fun TranscriptDetailScreen(
     val exportSrtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/x-subrip"),
     ) { uri ->
-        writeExportUri(uri, ExportFormatter.formatSrt(segments), "Legendas (.srt) exportadas.")
+        writeExportUri(uri, ExportFormatter.formatSrt(segments, speakerNames), "Legendas (.srt) exportadas.")
     }
 
     val decodedSegments = remember(segments) {
@@ -430,7 +484,12 @@ fun TranscriptDetailScreen(
                             onClick = {
                                 haptics.confirm()
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText(current.title, current.fullText))
+                                cm.setPrimaryClip(
+                                    ClipData.newPlainText(
+                                        current.title,
+                                        ExportFormatter.formatPlainText(current, segments),
+                                    ),
+                                )
                                 scope.launch { snackbarHostState.showSnackbar("Texto copiado.") }
                             },
                             style = EditorialButtonStyle.PRIMARY,
@@ -482,9 +541,16 @@ fun TranscriptDetailScreen(
         val audioExists = !current.audioPath.isNullOrBlank() && File(current.audioPath).exists()
         val showStickyPlayer = (audioExists && playback.isReady) || previewPlaybackState?.isReady == true
 
+        val showDiarizationCard = isDiarizingThis ||
+            (pendingDiarizeAfterDownload && (diarizerInstallState is ModelInstallState.Downloading || diarizerInstallState is ModelInstallState.Verifying))
+
         // Exact LazyColumn item offset before the first decoded segment row:
-        // title_meta (1) + progress_card (0|1) + error_card (0|1) + transcript_eyebrow (1)
-        val firstSegmentLazyIndex = 1 + (if (isInProgress) 1 else 0) + (if (hasErrorCard) 1 else 0) + 1
+        // title_meta (1) + diarization_card (0|1) + progress_card (0|1) + error_card (0|1) + transcript_eyebrow (1)
+        val firstSegmentLazyIndex = 1 +
+            (if (showDiarizationCard) 1 else 0) +
+            (if (isInProgress) 1 else 0) +
+            (if (hasErrorCard) 1 else 0) +
+            1
         val density = LocalDensity.current
         val contextOffsetPx = remember(density) { with(density) { 44.dp.roundToPx() } }
 
@@ -670,6 +736,71 @@ fun TranscriptDetailScreen(
                                         showOverflowMenu = false
                                         haptics.tick()
                                         wordSyncMode = !wordSyncMode
+                                    },
+                                )
+                            }
+                            if (audioExists && !isInProgress && decodedSegments.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (hasSpeakers) "Reidentificar falantes" else "Identificar falantes",
+                                            fontFamily = UrbanistFamily,
+                                            color = colors.foreground,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Groups,
+                                            contentDescription = null,
+                                            tint = colors.foreground,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    enabled = !isDiarizingThis,
+                                    modifier = Modifier.semantics {
+                                        role = Role.Button
+                                        contentDescription = "Identificar falantes localmente"
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptics.tick()
+                                        if (diarizerInstallState is ModelInstallState.Installed) {
+                                            TranscriptionService.enqueueDiarizeJob(context, current.id)
+                                        } else if (diarizerInstallState is ModelInstallState.Downloading || diarizerInstallState is ModelInstallState.Verifying) {
+                                            pendingDiarizeAfterDownload = true
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("Download em andamento — identificaremos os falantes ao concluir.")
+                                            }
+                                        } else {
+                                            showDownloadDiarizerDialog = true
+                                        }
+                                    },
+                                )
+                            }
+                            if (hasSpeakers && !isInProgress && !isDiarizingThis) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Remover rótulos de falantes",
+                                            fontFamily = UrbanistFamily,
+                                            color = colors.mutedForeground,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = null,
+                                            tint = colors.mutedForeground,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptics.tick()
+                                        scope.launch {
+                                            container.repository.clearDiarization(current.id)
+                                            snackbarHostState.showSnackbar("Rótulos de falantes removidos.")
+                                        }
                                     },
                                 )
                             }
@@ -1053,6 +1184,38 @@ fun TranscriptDetailScreen(
                         }
                     }
 
+                    if (showDiarizationCard) {
+                        item(key = "diarization_card") {
+                            EditorialCard(
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
+                            ) {
+                                val dl = diarizerInstallState as? ModelInstallState.Downloading
+                                val stageLabel = when {
+                                    isDiarizingThis ->
+                                        (diarizationStatus as? TranscriptionService.DiarizationJobStatus.Running)?.stageText
+                                            ?: "Identificando falantes..."
+                                    diarizerInstallState is ModelInstallState.Verifying ->
+                                        "Verificando integridade do Nemotron-3..."
+                                    dl != null -> {
+                                        val pct = (dl.progress * 100f).toInt().coerceIn(0, 100)
+                                        "Baixando Nemotron-3 Diarization · $pct%"
+                                    }
+                                    else -> "Preparando diarização local..."
+                                }
+                                MonoEyebrow("DIARIZAÇÃO LOCAL", color = colors.accentPassiveInk)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = stageLabel,
+                                    fontFamily = UrbanistFamily,
+                                    fontSize = 14.sp,
+                                    color = colors.foreground,
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                EditorialProgressBar(progress = dl?.progress ?: 0.55f)
+                            }
+                        }
+                    }
+
                     if (isInProgress) {
                         item(key = "progress_card") {
                             EditorialCard(
@@ -1178,6 +1341,12 @@ fun TranscriptDetailScreen(
                                 isEditing = isEditingThis,
                                 isAnySegmentEditing = isAnySegmentEditing,
                                 editDraft = if (isEditingThis) editingDraft else "",
+                                speakerLabel = seg.speakerId?.let { SpeakerNameCodec.displayName(it, speakerNames) },
+                                onRenameSpeaker = { spkId ->
+                                    haptics.tick()
+                                    renamingSpeakerId = spkId
+                                    renamingSpeakerDraft = speakerNames[spkId] ?: SpeakerNameCodec.defaultLabel(spkId)
+                                },
                                 onStartEdit = {
                                     haptics.tick()
                                     autoFollowEnabled = false
@@ -1784,6 +1953,118 @@ fun TranscriptDetailScreen(
                         tagDraft = ""
                     },
                 ) {
+                    Text("Cancelar", color = colors.mutedForeground, fontFamily = UrbanistFamily)
+                }
+            },
+        )
+    }
+
+    if (showDownloadDiarizerDialog) {
+        val diarSpec = ModelCatalog.nemotronDiarizer
+        AlertDialog(
+            onDismissRequest = { showDownloadDiarizerDialog = false },
+            containerColor = colors.card,
+            title = {
+                Text(
+                    "Identificar falantes offline?",
+                    fontFamily = SpaceGroteskFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 20.sp,
+                    color = colors.foreground,
+                )
+            },
+            text = {
+                Text(
+                    "Para separar quem falou o quê (até 8 vozes), o Openstyle baixa uma única vez o modelo ${diarSpec.title} (${ModelCatalog.formatBytes(diarSpec.expectedSizeBytes)}). Tudo roda 100% no seu aparelho.",
+                    fontFamily = UrbanistFamily,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = colors.mutedForeground,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDownloadDiarizerDialog = false
+                        pendingDiarizeAfterDownload = true
+                        TranscriptionService.startModelDownload(context, diarSpec.id)
+                    },
+                ) {
+                    Text(
+                        "Baixar e identificar",
+                        color = colors.accentPassiveInk,
+                        fontFamily = UrbanistFamily,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDownloadDiarizerDialog = false }) {
+                    Text("Cancelar", color = colors.mutedForeground, fontFamily = UrbanistFamily)
+                }
+            },
+        )
+    }
+
+    val activeRenamingSpeakerId = renamingSpeakerId
+    if (activeRenamingSpeakerId != null) {
+        AlertDialog(
+            onDismissRequest = { renamingSpeakerId = null },
+            containerColor = colors.card,
+            title = {
+                Text(
+                    "Renomear ${SpeakerNameCodec.defaultLabel(activeRenamingSpeakerId)}",
+                    fontFamily = SpaceGroteskFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 20.sp,
+                    color = colors.foreground,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "O nome será aplicado a todas as falas deste participante nesta transcrição e nos exports.",
+                        fontFamily = UrbanistFamily,
+                        fontSize = 13.5.sp,
+                        color = colors.mutedForeground,
+                    )
+                    OutlinedTextField(
+                        value = renamingSpeakerDraft,
+                        onValueChange = { renamingSpeakerDraft = it },
+                        singleLine = true,
+                        placeholder = { Text("Ex.: Marcos, Mari…") },
+                        textStyle = TextStyle(
+                            fontFamily = UrbanistFamily,
+                            fontSize = 15.sp,
+                            color = colors.foreground,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val spkId = activeRenamingSpeakerId
+                        val draft = renamingSpeakerDraft
+                        renamingSpeakerId = null
+                        haptics.confirm()
+                        scope.launch {
+                            container.repository.updateSpeakerName(transcriptionId, spkId, draft)
+                            snackbarHostState.showSnackbar("Falante atualizado.")
+                        }
+                    },
+                ) {
+                    Text(
+                        "Salvar",
+                        color = colors.accentPassiveInk,
+                        fontFamily = UrbanistFamily,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingSpeakerId = null }) {
                     Text("Cancelar", color = colors.mutedForeground, fontFamily = UrbanistFamily)
                 }
             },
@@ -2400,6 +2681,8 @@ private fun TimelineTranscriptRow(
     isEditing: Boolean,
     isAnySegmentEditing: Boolean = false,
     editDraft: String,
+    speakerLabel: String? = null,
+    onRenameSpeaker: (Int) -> Unit = {},
     onStartEdit: () -> Unit,
     onEditDraftChange: (String) -> Unit,
     onSaveEdit: () -> Unit,
@@ -2644,6 +2927,14 @@ private fun TimelineTranscriptRow(
                         softWrap = false,
                         color = timestampColor,
                     )
+                    val segSpeakerId = segment.speakerId
+                    if (segSpeakerId != null && !speakerLabel.isNullOrBlank()) {
+                        SpeakerBadge(
+                            speakerId = segSpeakerId,
+                            label = speakerLabel,
+                            onClick = { onRenameSpeaker(segSpeakerId) },
+                        )
+                    }
                     if (segment.isEdited) {
                         PassiveBadge(text = "EDITADO")
                     }

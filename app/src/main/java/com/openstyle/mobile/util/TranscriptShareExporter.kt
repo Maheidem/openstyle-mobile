@@ -3,6 +3,7 @@ package com.openstyle.mobile.util
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
+import com.openstyle.mobile.data.db.SpeakerNameCodec
 import com.openstyle.mobile.data.db.TranscriptSegmentEntity
 import com.openstyle.mobile.data.db.TranscriptionEntity
 import java.io.File
@@ -51,7 +52,10 @@ object TranscriptShareExporter {
         return shareFile(
             context = context,
             entity = entity,
-            content = ExportFormatter.formatSrt(segments),
+            content = ExportFormatter.formatSrt(
+                segments = segments,
+                speakerNames = SpeakerNameCodec.decode(entity.speakerNamesJson),
+            ),
             extension = "srt",
             mimeType = "application/x-subrip",
         )

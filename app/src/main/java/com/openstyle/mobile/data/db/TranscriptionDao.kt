@@ -55,6 +55,12 @@ interface TranscriptionDao {
     @Query("UPDATE transcriptions SET tagsJson = :tagsJson, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateTags(id: String, tagsJson: String, updatedAt: Long)
 
+    @Query("UPDATE transcriptions SET speakerNamesJson = :speakerNamesJson, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateSpeakerNames(id: String, speakerNamesJson: String, updatedAt: Long)
+
+    @Query("UPDATE transcript_segments SET speakerId = NULL WHERE transcriptionId = :transcriptionId")
+    suspend fun clearSegmentSpeakers(transcriptionId: String)
+
     @Query("SELECT * FROM transcriptions WHERE deletedAt IS NULL AND status IN ('queued', 'recording', 'decoding', 'transcribing')")
     suspend fun getInterruptedCandidates(): List<TranscriptionEntity>
 
@@ -66,6 +72,9 @@ interface TranscriptionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSegment(segment: TranscriptSegmentEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSegments(segments: List<TranscriptSegmentEntity>)
 
     @Query("DELETE FROM transcript_segments WHERE transcriptionId = :transcriptionId")
     suspend fun deleteSegmentsFor(transcriptionId: String)

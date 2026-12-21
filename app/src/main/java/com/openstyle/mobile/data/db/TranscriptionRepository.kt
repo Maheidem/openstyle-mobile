@@ -77,6 +77,51 @@ class TranscriptionRepository(
         dao.updateTags(id = id, tagsJson = encoded, updatedAt = updatedAt)
     }
 
+    suspend fun getSegmentsOnce(transcriptionId: String): List<TranscriptSegmentEntity> =
+        dao.getSegmentsOnce(transcriptionId)
+
+    suspend fun applyDiarization(
+        transcriptionId: String,
+        diarizedSegments: List<TranscriptSegmentEntity>,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
+        dao.deleteSegmentsFor(transcriptionId)
+        if (diarizedSegments.isNotEmpty()) {
+            dao.insertSegments(diarizedSegments.map { it.copy(id = 0L, transcriptionId = transcriptionId) })
+        }
+        val joined = diarizedSegments.map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n")
+        dao.updateFullText(id = transcriptionId, fullText = joined, updatedAt = updatedAt)
+    }
+
+    suspend fun updateSpeakerName(
+        transcriptionId: String,
+        speakerId: Int,
+        newName: String,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
+        val cur = dao.getById(transcriptionId) ?: return
+        val map = SpeakerNameCodec.decode(cur.speakerNamesJson).toMutableMap()
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty() || trimmed.equals(SpeakerNameCodec.defaultLabel(speakerId), ignoreCase = true)) {
+            map.remove(speakerId)
+        } else {
+            map[speakerId] = trimmed
+        }
+        dao.updateSpeakerNames(
+            id = transcriptionId,
+            speakerNamesJson = SpeakerNameCodec.encode(map),
+            updatedAt = updatedAt,
+        )
+    }
+
+    suspend fun clearDiarization(
+        transcriptionId: String,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
+        dao.clearSegmentSpeakers(transcriptionId)
+        dao.updateSpeakerNames(id = transcriptionId, speakerNamesJson = "{}", updatedAt = updatedAt)
+    }
+
     suspend fun appendSegment(
         transcriptionId: String,
         chunkIndex: Int,
@@ -152,6 +197,7 @@ class TranscriptionRepository(
                 totalChunks = 0,
                 rtf = null,
                 errorMessage = null,
+                speakerNamesJson = "{}",
                 updatedAt = System.currentTimeMillis(),
             ),
         )

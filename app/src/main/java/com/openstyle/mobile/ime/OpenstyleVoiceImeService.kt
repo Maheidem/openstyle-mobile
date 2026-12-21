@@ -270,6 +270,7 @@ class OpenstyleVoiceImeService :
             language = settings.effectiveVoiceImeLanguage,
             cleanStyle = settings.cleanStyle,
             threads = settings.threads,
+            preferredAudioInput = settings.preferredAudioInput,
             onPartialText = { draft ->
                 textInserter.updateComposing(draft)
                 container.voiceImeController.updateCanUndo(textInserter.canUndo || textInserter.hasActiveComposing)
